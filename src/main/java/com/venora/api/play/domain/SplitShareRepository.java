@@ -27,4 +27,6 @@ public interface SplitShareRepository extends JpaRepository<SplitShare, UUID> {
 
 	List<SplitShare> findByReservationIdAndStateIn(UUID reservationId, Collection<SplitShare.State> states);
 
+	List<SplitShare> findByParticipantIdInOrderByCreatedAt(Collection<UUID> participantIds);
+
 }

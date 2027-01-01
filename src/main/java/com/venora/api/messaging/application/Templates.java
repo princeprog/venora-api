@@ -14,7 +14,8 @@ final class Templates {
 	/** Sent to the guest's saved email, or phone when there is no email. */
 	static final Set<String> GUEST = Set.of("booking.held", "booking.confirmed", "booking.expired", "booking.canceled",
 			"booking.moved", "payment.approved", "payment.rejected", "refund.completed", "waitlist.joined",
-			"waitlist.offered", "booking.reminder", "booking.change_declined");
+			"waitlist.offered", "booking.reminder", "booking.change_declined", "play.offered", "play.joined",
+			"play.paused", "play.canceled");
 
 	/** Sent to managers of the branch. */
 	static final Set<String> MANAGERS = Set.of("review.overdue", "shift.difference", "booking.change_requested");
@@ -28,6 +29,8 @@ final class Templates {
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
 
 	private static final String VENORA = "\n\nVenora";
+
+	private static final String VENORA_PLAY = "\n\nVenora Play";
 
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH);
 
@@ -92,6 +95,24 @@ final class Templates {
 							+ (v.num("balance") > 0 ? "\nBalance to pay at the venue: " + v.money("balance") + "." : "")
 							+ "\nAt the desk, show the QR code on your booking page or give reference " + ref + "."
 							+ sign);
+			case "play.offered" -> new Rendered("A place opened in the " + v.s("sport") + " game",
+					hello + "A place opened in the " + v.s("sport") + " game you're queued for: " + v.when() + ", "
+							+ v.s("spaceName") + ", " + v.s("businessName") + ".\nIt's yours until "
+							+ v.time("expiresAt") + ". Accept or decline it here:\n" + v.s("link")
+							+ "\nIf you don't answer by then, it goes to the next player." + VENORA_PLAY);
+			case "play.joined" -> new Rendered("You're in the " + v.s("sport") + " game",
+					hello + "The organizer accepted you for the " + v.s("sport") + " game: " + v.when() + ", "
+							+ v.s("spaceName") + ", " + v.s("businessName") + ", " + v.s("branchAddress")
+							+ ".\nSee your share and the organizer's instructions here:\n" + v.s("link") + VENORA_PLAY);
+			case "play.paused" -> new Rendered("Sign-ups paused for the " + v.s("sport") + " game",
+					hello + v.s("reason") + "\nThe game is now " + v.when() + ", " + v.s("spaceName") + ", "
+							+ v.s("businessName") + ". Your place is kept. See the game here:\n" + v.s("link")
+							+ VENORA_PLAY);
+			case "play.canceled" -> new Rendered("The " + v.s("sport") + " game is canceled",
+					hello + "The " + v.s("sport") + " game on " + v.when() + " at " + v.s("businessName")
+							+ " is canceled. " + v.s("reason")
+							+ "\nMoney you paid the venue follows the venue's refund rules; money you paid the organizer"
+							+ " follows the game's terms. See your payments here:\n" + v.s("link") + VENORA_PLAY);
 			case "booking.change_declined" -> new Rendered("Your change to booking " + ref + " was declined",
 					hello + "We could not move your booking: " + v.s("reason")
 							+ "\nYour booking stays as it was: " + v.when() + ", " + v.s("spaceName") + "." + sign);

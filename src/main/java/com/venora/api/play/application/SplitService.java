@@ -188,17 +188,33 @@ public class SplitService {
 	public SplitView receivedByOrganizer(String bookingToken, UUID shareId, String payerName, String reference) {
 		BookingRef ref = lifecycle.lockForLink(bookingToken);
 		SplitShare share = ownShare(ref, shareId);
+		organizerReceived(share, requireName(payerName), reference, null);
+		return organizerView(ref);
+	}
+
+	/**
+	 * The organizer received a share's money. A payment the player already reported is confirmed; otherwise the
+	 * organizer's own record is added. Never counts toward the venue's balance.
+	 */
+	void organizerReceived(SplitShare share, String payerName, String reference, UUID by) {
 		if (share.getRecipient() != SplitShare.Recipient.ORGANIZER) {
 			throw ApiException.conflict("venue_share",
-					"The venue verifies payments for this share. The player sends a proof from their link.");
+					"The venue verifies payments for this share. The player sends a proof to the venue.");
 		}
 		if (share.getState() != SplitShare.State.OPEN) {
 			throw ApiException.conflict("share_closed", "This share is already " + share.getState().value() + ".");
 		}
-		contributions.save(Contribution.toOrganizer(share, requireName(payerName), clean(reference), null,
-				clock.instant()));
+		var reported = contributions.findByShareIdInOrderByCreatedAt(List.of(share.getId()))
+			.stream()
+			.filter(c -> c.getState() == Contribution.State.SUBMITTED)
+			.findFirst();
+		if (reported.isPresent()) {
+			reported.get().confirmByOrganizer(by, clock.instant());
+		}
+		else {
+			contributions.save(Contribution.toOrganizer(share, payerName, clean(reference), by, clock.instant()));
+		}
 		share.paid();
-		return organizerView(ref);
 	}
 
 	// ----- The player, by the share's own link
@@ -233,8 +249,17 @@ public class SplitService {
 	public ShareView submitProof(String shareToken, ShareProof in, MultipartFile file, String requestKey) {
 		SplitShare share = shares.lockByTokenDigest(Tokens.digest(shareToken == null ? "" : shareToken))
 			.orElseThrow(() -> ApiException.notFound("Share"));
+		venueProof(share, in, file, requestKey, null);
+		return share(shareToken);
+	}
+
+	/**
+	 * A transfer proof for a venue share, as a payment attempt in the venue's proof queue. Idempotent by request key;
+	 * while one proof waits for staff, another is refused. {@code payerName} null takes it from the input.
+	 */
+	UUID venueProof(SplitShare share, ShareProof in, MultipartFile file, String requestKey, String payerName) {
 		var key = new RequestKeys.Key(share.getBusinessId(), null, "share:" + share.getId(), "proof", requestKey);
-		requestKeys.once(key, in, UUID.class, () -> {
+		return requestKeys.once(key, in, UUID.class, () -> {
 			if (share.getRecipient() != SplitShare.Recipient.VENUE) {
 				throw ApiException.conflict("organizer_share",
 						"Pay the organizer directly. They record it for this share.");
@@ -247,13 +272,12 @@ public class SplitService {
 				throw ApiException.conflict("share_under_review",
 						"A payment for this share is already waiting for the venue to check it.");
 			}
-			String payer = requireName(in.payerName());
+			String payer = payerName != null ? payerName : requireName(in.payerName());
 			var attempt = payments.submitShareProof(ref.id(),
 					new ProofInput(in.method(), share.getAmountDue(), in.reference()), file);
 			contributions.save(Contribution.toVenue(share, attempt.id(), payer, clean(in.reference())));
 			return attempt.id();
 		});
-		return share(shareToken);
 	}
 
 	// ----- Staff
@@ -313,7 +337,7 @@ public class SplitService {
 				shareViews(shares.findByReservationIdOrderByCreatedAt(ref.id())));
 	}
 
-	private List<OrganizerShareView> shareViews(List<SplitShare> list) {
+	List<OrganizerShareView> shareViews(List<SplitShare> list) {
 		Map<UUID, List<Contribution>> byShare = list.isEmpty() ? Map.of()
 				: contributions.findByShareIdInOrderByCreatedAt(list.stream().map(SplitShare::getId).toList())
 					.stream()
@@ -336,7 +360,7 @@ public class SplitService {
 			.orElseThrow(() -> ApiException.notFound("Share"));
 	}
 
-	private boolean isClosed(BookingRef ref, SplitShare share) {
+	boolean isClosed(BookingRef ref, SplitShare share) {
 		return !SPLITTABLE.contains(ref.state()) || !clock.instant().isBefore(share.getExpiresAt());
 	}
 
@@ -352,7 +376,7 @@ public class SplitService {
 		return n;
 	}
 
-	private static String clean(String value) {
+	static String clean(String value) {
 		return value == null || value.isBlank() ? null : value.strip();
 	}
 

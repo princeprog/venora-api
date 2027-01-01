@@ -103,6 +103,15 @@ public class SplitShare extends BaseEntity {
 		this.expiresAt = expiresAt;
 	}
 
+	/** A Play player's share of a game's price, paid from the game page rather than a link. */
+	public static SplitShare forParticipant(UUID businessId, UUID reservationId, UUID participantId, String label,
+			long amountDue, Recipient recipient, String tokenDigest, Instant expiresAt) {
+		SplitShare share = new SplitShare(businessId, reservationId, label, amountDue, recipient, tokenDigest,
+				expiresAt);
+		share.participantId = participantId;
+		return share;
+	}
+
 	public void paid() {
 		if (state == State.OPEN) {
 			state = State.PAID;

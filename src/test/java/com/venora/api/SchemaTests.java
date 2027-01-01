@@ -150,6 +150,19 @@ class SchemaTests extends IntegrationTest {
 				BUSINESS_1);
 	}
 
+	@Test
+	void keepsPlayerProfilesInShape() {
+		rejects("player_profiles_display_name_check",
+				"insert into play.player_profiles (user_id, display_name) values ('%s', '  ')", PERSON);
+		rejects("player_profiles_skill_check",
+				"insert into play.player_profiles (user_id, display_name, skill) values ('%s', 'Ana', 'pro')", PERSON);
+		rejects("player_profiles_sports_check",
+				"insert into play.player_profiles (user_id, display_name, sports) values ('%s', 'Ana', '{}')", PERSON);
+		run("insert into play.player_profiles (user_id, display_name) values ('%s', 'Ana')", PERSON);
+		rejects("player_profiles_user_id_key",
+				"insert into play.player_profiles (user_id, display_name) values ('%s', 'Ana again')", PERSON);
+	}
+
 	private void business(String id, String slug, String ownerRole) {
 		run("insert into business.businesses (id, created_by, initial_plan_id, name, slug, type, owner_email, cycle) values ('%s', '%s', '%s', 'Venue', '%s', 'badminton', 'owner@example.com', 'monthly')",
 				id, ADMIN, plan, slug);

@@ -16,4 +16,11 @@ public final class PaymentEvents {
 			boolean approved) {
 	}
 
+	/**
+	 * A refund reached an outcome: {@code completed} (money sent, {@code note} is the transfer reference),
+	 * {@code rejected} or {@code failed} ({@code note} says why).
+	 */
+	public record RefundSettled(UUID businessId, UUID refundId, UUID paymentId, String outcome, String note) {
+	}
+
 }

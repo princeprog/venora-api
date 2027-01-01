@@ -86,6 +86,13 @@ public class Contribution extends BaseEntity {
 		return c;
 	}
 
+	/** A player says they paid the organizer; the organizer confirms it when the money arrives. */
+	public static Contribution sentToOrganizer(SplitShare share, String payerName, String reference) {
+		Contribution c = new Contribution(share, payerName, reference);
+		c.state = State.SUBMITTED;
+		return c;
+	}
+
 	private Contribution(SplitShare share, String payerName, String reference) {
 		this.businessId = share.getBusinessId();
 		this.shareId = share.getId();
@@ -97,6 +104,13 @@ public class Contribution extends BaseEntity {
 
 	public void confirm(UUID paymentId, Instant at) {
 		this.paymentId = paymentId;
+		this.paidAt = at;
+		this.state = State.CONFIRMED;
+	}
+
+	/** The organizer received a payment a player reported. */
+	public void confirmByOrganizer(UUID by, Instant at) {
+		this.confirmedBy = by;
 		this.paidAt = at;
 		this.state = State.CONFIRMED;
 	}

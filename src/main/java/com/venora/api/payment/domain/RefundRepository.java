@@ -37,4 +37,6 @@ public interface RefundRepository extends JpaRepository<Refund, UUID> {
 
 	List<Refund> findByShiftIdAndState(UUID shiftId, Refund.State state);
 
+	List<Refund> findByPaymentIdInOrderByCreatedAt(Collection<UUID> paymentIds);
+
 }

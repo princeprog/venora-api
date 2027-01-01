@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -58,11 +59,13 @@ public class RefundService {
 
 	private final ActivityRecorder activity;
 
+	private final ApplicationEventPublisher publisher;
+
 	private final Clock clock;
 
 	RefundService(RefundRepository refunds, PaymentRepository payments, PaymentAttemptRepository attempts,
 			BookingLifecycle lifecycle, ShiftService shifts, BranchService branches, BusinessAccess access,
-			RequestKeys requestKeys, ActivityRecorder activity, Clock clock) {
+			RequestKeys requestKeys, ActivityRecorder activity, ApplicationEventPublisher publisher, Clock clock) {
 		this.refunds = refunds;
 		this.payments = payments;
 		this.attempts = attempts;
@@ -72,6 +75,7 @@ public class RefundService {
 		this.access = access;
 		this.requestKeys = requestKeys;
 		this.activity = activity;
+		this.publisher = publisher;
 		this.clock = clock;
 	}
 
@@ -126,6 +130,7 @@ public class RefundService {
 		refund.reject(ctx.memberId(), clock.instant(), note.strip());
 		activity.record(refund.getBusinessId(), "refund.rejected", "refund", refund.getId(), Map.of("state", "pending"),
 				Map.of("state", "rejected"), note.strip());
+		settled(refund, "rejected", note.strip());
 		return view(refund);
 	}
 
@@ -152,6 +157,7 @@ public class RefundService {
 							Map.of("state", "approved"), Map.of("state", "completed"), text);
 					lifecycle.balanceChanged(refund.getReservationId(), "refund.completed",
 							Map.of("amount", refund.getAmount(), "refundReference", text == null ? "" : text));
+					settled(refund, "completed", text);
 					return view(refund);
 				});
 	}
@@ -167,6 +173,7 @@ public class RefundService {
 		refund.fail(note.strip(), clock.instant());
 		activity.record(refund.getBusinessId(), "refund.failed", "refund", refund.getId(), Map.of("state", "approved"),
 				Map.of("state", "failed"), note.strip());
+		settled(refund, "failed", note.strip());
 		return view(refund);
 	}
 
@@ -183,6 +190,18 @@ public class RefundService {
 		Set<Refund.State> states = state == null ? Set.of(Refund.State.PENDING, Refund.State.APPROVED, Refund.State.FAILED)
 				: Set.of(parse(state));
 		return refunds.findByStates(businessId, visible, states).stream().map(RefundService::view).toList();
+	}
+
+	/** Refunds of these payments, oldest first, without an access check: for modules matching their own records. */
+	@Transactional(readOnly = true)
+	public List<RefundView> byPayments(Collection<UUID> paymentIds) {
+		return paymentIds.isEmpty() ? List.of()
+				: refunds.findByPaymentIdInOrderByCreatedAt(paymentIds).stream().map(RefundService::view).toList();
+	}
+
+	private void settled(Refund refund, String outcome, String note) {
+		publisher.publishEvent(new PaymentEvents.RefundSettled(refund.getBusinessId(), refund.getId(),
+				refund.getPaymentId(), outcome, note));
 	}
 
 	@EventListener
