@@ -125,6 +125,67 @@ public class Fixtures {
 		return person;
 	}
 
+	/**
+	 * A published venue with one branch (Asia/Manila) and "Court A": open 06:00 to midnight daily, PHP 450 an hour,
+	 * PHP 600 on Friday 17:00 to 22:00, 30-minute steps, 1 to 4 hours, 15-minute holds and a 50% deposit.
+	 */
+	public ReadyVenue readyVenue(String slug) {
+		Venue venue = venue(slug);
+		Cookie owner = venue.owner().session();
+		String base = "/api/v1/businesses/" + venue.id();
+		ok(api.patch(base, Map.of("name", "Venue " + slug, "type", "basketball", "contact",
+				Map.of("phone", "0917 555 0100"), "paymentInstructions", Map.of("gcash", "0917 555 0100 (Venue)")),
+				owner));
+		UUID branchId = branch(venue, "Banilad");
+		var hours = new java.util.ArrayList<Map<String, Object>>();
+		for (int day = 1; day <= 7; day++) {
+			hours.add(Map.of("weekday", day, "opens", "06:00", "closes", "24:00"));
+		}
+		ok(api.put(base + "/branches/" + branchId + "/hours",
+				Map.of("effectiveFrom", "2027-01-01", "periods", hours), owner));
+		UUID spaceId = id(ok(api.post(base + "/spaces", Map.of("branchId", branchId, "name", "Court A", "sport",
+				"basketball", "capacity", 10, "baseHourly", 45000), owner)));
+		ok(api.post(base + "/spaces/" + spaceId + "/pricing-rules", Map.of("name", "Friday peak", "priority", 10,
+				"weekday", 5, "starts", "17:00", "ends", "22:00", "hourlyRate", 60000, "validFrom", "2027-01-01"), owner));
+		ok(api.post(base + "/spaces/" + spaceId + "/policies", policy("2027-01-01"), owner));
+		ok(api.post(base + "/spaces/" + spaceId + "/publish", Map.of("published", true), owner));
+		ok(api.post(base + "/publish", Map.of("published", true), owner));
+		return new ReadyVenue(venue, branchId, spaceId, slug);
+	}
+
+	public static Map<String, Object> policy(String startDate) {
+		return Map.ofEntries(Map.entry("startDate", startDate), Map.entry("intervalMin", 30),
+				Map.entry("minDurationMin", 60), Map.entry("maxDurationMin", 240), Map.entry("noticeMin", 0),
+				Map.entry("bufferMin", 0), Map.entry("holdMin", 15), Map.entry("graceMin", 15),
+				Map.entry("depositBps", 5000), Map.entry("cancelMin", 1440),
+				Map.entry("terms", Map.of("text", "Deposits are kept after a no-show.")));
+	}
+
+	private org.springframework.test.web.servlet.assertj.MvcTestResult ok(
+			org.springframework.test.web.servlet.assertj.MvcTestResult result) {
+		int status = result.getResponse().getStatus();
+		if (status >= 300) {
+			throw new AssertionError("Setup call failed with " + status + ": " + api.body(result));
+		}
+		return result;
+	}
+
+	private UUID id(org.springframework.test.web.servlet.assertj.MvcTestResult result) {
+		return UUID.fromString(api.body(result).get("id").asString());
+	}
+
+	public record ReadyVenue(Venue venue, UUID branchId, UUID spaceId, String slug) {
+
+		public UUID id() {
+			return venue.id();
+		}
+
+		public Person owner() {
+			return venue.owner();
+		}
+
+	}
+
 	public record Person(UUID id, String email, Cookie session) {
 	}
 
