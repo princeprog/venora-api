@@ -417,6 +417,7 @@ public class FrontDeskService {
 		String before = r.getState().value();
 		long paid = views.balance(r).paid();
 		r.confirm();
+		publisher.publishEvent(new BookingEvents.Confirmed(r.getBusinessId(), r.getId()));
 		events.save(new ReservationEvent(r, before, ctx.userId(), "staff", "Policy exception: " + reason.strip(), now));
 		activity.record(r.getBusinessId(), "booking.policy_exception", "reservation", r.getId(),
 				Map.of("state", before, "paid", paid, "deposit", r.getDeposit()), Map.of("state", "confirmed"),

@@ -30,6 +30,10 @@ public class Customer extends BaseEntity {
 
 	private Instant verifiedAt;
 
+	private Instant mergedAt;
+
+	private UUID mergedBy;
+
 	protected Customer() {
 	}
 
@@ -50,6 +54,34 @@ public class Customer extends BaseEntity {
 		}
 	}
 
+	/** Staff correct the name or contacts. A changed contact is no longer verified. */
+	public void updateDetails(String name, String email, String phone) {
+		boolean contactChanged = !java.util.Objects.equals(this.email, email) || !java.util.Objects.equals(this.phone, phone);
+		this.name = name.strip();
+		this.email = email;
+		this.phone = phone;
+		if (contactChanged) {
+			verifiedAt = null;
+		}
+	}
+
+	/**
+	 * Marks this record as a duplicate of {@code targetId}. It keeps its bookings and history; lookups by contact
+	 * and the guest's profile go to the surviving record.
+	 */
+	public void mergeInto(UUID targetId, UUID by, Instant at) {
+		this.mergedIntoId = targetId;
+		this.mergedBy = by;
+		this.mergedAt = at;
+	}
+
+	/** A record merged earlier follows its target when that target is merged too; who merged it stays. */
+	public void repoint(UUID targetId) {
+		if (mergedIntoId != null) {
+			this.mergedIntoId = targetId;
+		}
+	}
+
 	public void markVerified(Instant at) {
 		if (verifiedAt == null) {
 			verifiedAt = at;
@@ -62,6 +94,10 @@ public class Customer extends BaseEntity {
 
 	public UUID getUserId() {
 		return userId;
+	}
+
+	public Instant getMergedAt() {
+		return mergedAt;
 	}
 
 	public UUID getMergedIntoId() {

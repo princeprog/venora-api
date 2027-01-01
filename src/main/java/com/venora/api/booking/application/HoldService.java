@@ -41,6 +41,7 @@ import com.venora.api.booking.domain.ReservationRepository;
 import com.venora.api.config.VenoraProperties;
 import com.venora.api.customer.application.Contacts;
 import com.venora.api.customer.application.CustomerService;
+import com.venora.api.customer.application.VoucherService;
 import com.venora.api.customer.application.CustomerService.CustomerView;
 import com.venora.api.platform.application.RequestKeys;
 import com.venora.api.shared.error.ApiException;
@@ -104,6 +105,8 @@ public class HoldService {
 
 	private final StockService stock;
 
+	private final VoucherService vouchers;
+
 	private final TransactionTemplate tx;
 
 	private final Clock clock;
@@ -114,8 +117,9 @@ public class HoldService {
 			ContactCheckService checks, CustomerService customers, ExtraService extras,
 			SubscriptionService subscriptions, BusinessAccess access, HoldExpiry expiry, References references,
 			AdvisoryLocks locks, RequestKeys requestKeys, BookingNotices notices, VenoraProperties properties,
-			StockService stock, PlatformTransactionManager transactions, Clock clock) {
+			StockService stock, VoucherService vouchers, PlatformTransactionManager transactions, Clock clock) {
 		this.stock = stock;
+		this.vouchers = vouchers;
 		this.quotes = quotes;
 		this.quoteLines = quoteLines;
 		this.reservations = reservations;
@@ -212,6 +216,11 @@ public class HoldService {
 		}
 		Guest g = cmd.guest();
 		CustomerView customer = customers.findOrCreate(ctx.businessId(), g.name(), g.email(), g.phone(), g.verified());
+		if (quote.getCustomerId() != null
+				&& !customers.surviving(ctx.businessId(), quote.getCustomerId()).equals(customer.id())) {
+			throw ApiException.conflict("quote_for_other_guest",
+					"This price was made for another guest. Check the price again for this guest.");
+		}
 		Instant holdUntil = now.plus(quote.termInt("holdMin"), ChronoUnit.MINUTES);
 		if (!cmd.staff() && holdUntil.isAfter(quote.getStartsAt()) && quote.getStartsAt().isAfter(now)) {
 			holdUntil = quote.getStartsAt();
@@ -233,6 +242,13 @@ public class HoldService {
 			claimed.add(Allocation.forReservation(reservation, resource, quote.getStartsAt(), blockedUntil));
 		}
 		allocations.saveAllAndFlush(claimed);
+		if (quote.getVoucherId() != null) {
+			vouchers.redeem(ctx.businessId(), quote.getVoucherId(), customer.id(), reservation.getId(),
+					quote.voucherDiscount());
+			if (reservation.getState() == Reservation.State.CONFIRMED) {
+				vouchers.markUsed(reservation.getId());
+			}
+		}
 		events.save(new ReservationEvent(reservation, null, cmd.createdBy(), cmd.staff() ? "staff" : "guest", null, now));
 		String token = Tokens.newToken();
 		links.save(new BookingLink(ctx.businessId(), reservation.getId(), cmd.checkId(), Tokens.digest(token),

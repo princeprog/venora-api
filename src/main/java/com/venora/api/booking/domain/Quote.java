@@ -35,6 +35,9 @@ public class Quote extends BaseEntity {
 	@Column(updatable = false)
 	private UUID customerId;
 
+	@Column(updatable = false)
+	private UUID voucherId;
+
 	@Column(nullable = false, updatable = false)
 	private Instant startsAt;
 
@@ -72,6 +75,29 @@ public class Quote extends BaseEntity {
 		this.total = total;
 		this.deposit = deposit;
 		this.terms = terms;
+	}
+
+	/** Before saving: the guest this price is for and the voucher it applies. */
+	public void forGuest(UUID customerId, UUID voucherId) {
+		this.customerId = customerId;
+		this.voucherId = voucherId;
+	}
+
+	public UUID getCustomerId() {
+		return customerId;
+	}
+
+	public UUID getVoucherId() {
+		return voucherId;
+	}
+
+	@SuppressWarnings("unchecked")
+	public long voucherDiscount() {
+		Object discounts = terms.get("discounts");
+		if (discounts instanceof Map<?, ?> map && map.get("voucher") instanceof Map<?, ?> voucher) {
+			return ((Number) ((Map<String, Object>) voucher).get("amount")).longValue();
+		}
+		return 0;
 	}
 
 	public boolean isExpired(Instant now) {

@@ -78,6 +78,14 @@ public class Business extends BaseEntity {
 
 	private Instant publishedAt;
 
+	private String brandColor;
+
+	private String welcomeText;
+
+	private String logoKey;
+
+	private String logoType;
+
 	protected Business() {
 	}
 
@@ -109,6 +117,35 @@ public class Business extends BaseEntity {
 		this.contact = contact == null ? Map.of() : contact;
 		this.paymentInstructions = paymentInstructions;
 		this.logoUrl = logoUrl;
+	}
+
+	public void brand(String brandColor, String welcomeText) {
+		this.brandColor = brandColor;
+		this.welcomeText = welcomeText;
+	}
+
+	/** An uploaded logo in storage, or none. Returns the previous key so its file can be removed. */
+	public String replaceLogo(String key, String type) {
+		String previous = logoKey;
+		this.logoKey = key;
+		this.logoType = type;
+		return previous;
+	}
+
+	public String getBrandColor() {
+		return brandColor;
+	}
+
+	public String getWelcomeText() {
+		return welcomeText;
+	}
+
+	public String getLogoKey() {
+		return logoKey;
+	}
+
+	public String getLogoType() {
+		return logoType;
 	}
 
 	public void publish(Instant now) {

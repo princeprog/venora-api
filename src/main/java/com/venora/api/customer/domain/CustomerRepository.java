@@ -20,4 +20,10 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
 	List<Customer> findByBusinessIdAndIdIn(UUID businessId, Collection<UUID> ids);
 
+	List<Customer> findByBusinessIdAndMergedIntoId(UUID businessId, UUID mergedIntoId);
+
+	@Query("select c from Customer c where c.businessId = :businessId and c.id = :id")
+	@org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+	Optional<Customer> lockByIdAndBusinessId(UUID id, UUID businessId);
+
 }

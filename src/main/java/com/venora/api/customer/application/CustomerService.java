@@ -71,6 +71,41 @@ public class CustomerService {
 			.orElseThrow(() -> ApiException.notFound("Customer"));
 	}
 
+	/**
+	 * The guest and every record merged into it: a merged duplicate keeps its own bookings, so anything counted per
+	 * guest (memberships, voucher uses, history) looks at the whole group.
+	 */
+	@Transactional(readOnly = true)
+	public java.util.List<UUID> groupIds(UUID businessId, UUID customerId) {
+		java.util.List<UUID> ids = new java.util.ArrayList<>();
+		ids.add(customerId);
+		customers.findByBusinessIdAndMergedIntoId(businessId, customerId).forEach(c -> ids.add(c.getId()));
+		return ids;
+	}
+
+	/** The record a merged duplicate now points to, or the guest itself. */
+	@Transactional(readOnly = true)
+	public UUID surviving(UUID businessId, UUID customerId) {
+		UUID current = customerId;
+		for (int i = 0; i < 8; i++) {
+			Customer c = customers.findByIdAndBusinessId(current, businessId).orElseThrow(() -> ApiException.notFound("Customer"));
+			if (c.getMergedIntoId() == null) {
+				return c.getId();
+			}
+			current = c.getMergedIntoId();
+		}
+		return current;
+	}
+
+	/** The active guest with this email, else this phone; nothing is created. */
+	@Transactional(readOnly = true)
+	public Optional<CustomerView> findByContact(UUID businessId, String email, String phone) {
+		return Optional.ofNullable(email)
+			.flatMap(e -> customers.findActiveByEmail(businessId, e))
+			.or(() -> Optional.ofNullable(phone).flatMap(p -> customers.findActiveByPhone(businessId, p)))
+			.map(CustomerView::of);
+	}
+
 	@Transactional(readOnly = true)
 	public Map<UUID, CustomerView> byIds(UUID businessId, Collection<UUID> ids) {
 		Map<UUID, CustomerView> result = new HashMap<>();

@@ -16,6 +16,10 @@ public final class BookingEvents {
 			UUID approvedBy) {
 	}
 
+	/** Verified funds now cover the deposit, or a manager confirmed it as an exception. */
+	public record Confirmed(UUID businessId, UUID reservationId) {
+	}
+
 	/** Canceled; {@code refundDue} is verified money to return to the payer. */
 	public record Canceled(UUID businessId, UUID reservationId, long refundDue, String reason, UUID actorId) {
 	}

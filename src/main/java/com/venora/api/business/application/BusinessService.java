@@ -114,6 +114,44 @@ public class BusinessService {
 		return BusinessView.of(business);
 	}
 
+	/**
+	 * Saves the booking page's brand color and welcome text. The caller ({@code venue.application.BrandingService})
+	 * checks access and the plan.
+	 */
+	@Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+	public BusinessView applyBranding(UUID businessId, String brandColor, String welcomeText) {
+		Business business = load(businessId);
+		Map<String, Object> before = new java.util.LinkedHashMap<>();
+		before.put("brandColor", business.getBrandColor());
+		before.put("welcomeText", business.getWelcomeText());
+		business.brand(brandColor, welcomeText);
+		Map<String, Object> after = new java.util.LinkedHashMap<>();
+		after.put("brandColor", brandColor);
+		after.put("welcomeText", welcomeText);
+		if (!before.equals(after)) {
+			activity.record(businessId, "business.branding_updated", "business", businessId, before, after, null);
+		}
+		return BusinessView.of(business);
+	}
+
+	/** Points the business at a stored logo, or none. Returns the previous storage key. Callers check access. */
+	@Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+	public String replaceLogo(UUID businessId, String key, String type) {
+		Business business = load(businessId);
+		String previous = business.replaceLogo(key, type);
+		activity.record(businessId, key == null ? "business.logo_removed" : "business.logo_uploaded", "business",
+				businessId, null, null, null);
+		return previous;
+	}
+
+	/** The stored logo file of a business, if one was uploaded. Callers decide who may see it. */
+	@Transactional(readOnly = true)
+	public java.util.Optional<LogoFile> logoFile(UUID businessId) {
+		return businesses.findById(businessId)
+			.filter(b -> b.getLogoKey() != null)
+			.map(b -> new LogoFile(b.getLogoKey(), b.getLogoType()));
+	}
+
 	/** Called by setup after it checked that the venue is ready. */
 	@Transactional
 	public BusinessView publish(UUID businessId, boolean published) {
@@ -160,6 +198,9 @@ public class BusinessService {
 		return businesses.findById(businessId).orElseThrow(() -> ApiException.notFound("Business"));
 	}
 
+	public record LogoFile(String key, String mimeType) {
+	}
+
 	public record CreateBusiness(String name, String slug, String type, String ownerName, String ownerEmail,
 			String planCode, UUID demoRequestId) {
 	}
@@ -170,12 +211,28 @@ public class BusinessService {
 
 	public record BusinessView(UUID id, String name, String slug, String type, String ownerEmail, String state,
 			UUID initialPlanId, Instant activatedAt, Instant publishedAt, String logoUrl, Map<String, Object> contact,
-			Map<String, Object> paymentInstructions, Instant createdAt) {
+			Map<String, Object> paymentInstructions, Instant createdAt, String brandColor, String welcomeText,
+			String uploadedLogoUrl) {
 
 		static BusinessView of(Business b) {
 			return new BusinessView(b.getId(), b.getName(), b.getSlug(), b.getType(), b.getOwnerEmail(),
 					b.getState().name().toLowerCase(), b.getInitialPlanId(), b.getActivatedAt(), b.getPublishedAt(),
-					b.getLogoUrl(), b.getContact(), b.getPaymentInstructions(), b.getCreatedAt());
+					b.getLogoUrl(), b.getContact(), b.getPaymentInstructions(), b.getCreatedAt(), b.getBrandColor(),
+					b.getWelcomeText(), logoPath(b));
+		}
+
+		/** The uploaded logo's public path; the key's file name changes with each upload, so caches stay right. */
+		private static String logoPath(Business b) {
+			if (b.getLogoKey() == null) {
+				return null;
+			}
+			String file = b.getLogoKey().substring(b.getLogoKey().lastIndexOf('/') + 1);
+			return "/api/v1/venues/" + b.getSlug() + "/logo?v=" + file.substring(0, Math.min(8, file.length()));
+		}
+
+		/** The logo the booking page shows: an uploaded one first, else the profile's link. */
+		public String shownLogoUrl() {
+			return uploadedLogoUrl != null ? uploadedLogoUrl : logoUrl;
 		}
 
 		public boolean active() {

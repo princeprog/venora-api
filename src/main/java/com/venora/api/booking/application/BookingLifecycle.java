@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,16 +45,20 @@ public class BookingLifecycle {
 
 	private final HoldExpiry expiry;
 
+	private final ApplicationEventPublisher publisher;
+
 	private final Clock clock;
 
 	BookingLifecycle(ReservationRepository reservations, ReservationEventRepository events,
-			BookingLinkRepository links, BookingNotices notices, BookingViews views, HoldExpiry expiry, Clock clock) {
+			BookingLinkRepository links, BookingNotices notices, BookingViews views, HoldExpiry expiry,
+			ApplicationEventPublisher publisher, Clock clock) {
 		this.reservations = reservations;
 		this.events = events;
 		this.links = links;
 		this.notices = notices;
 		this.views = views;
 		this.expiry = expiry;
+		this.publisher = publisher;
 		this.clock = clock;
 	}
 
@@ -125,6 +130,7 @@ public class BookingLifecycle {
 		if (waiting && paid >= r.getDeposit()) {
 			String before = r.getState().value();
 			r.confirm();
+			publisher.publishEvent(new BookingEvents.Confirmed(r.getBusinessId(), r.getId()));
 			record(r, before, "Verified funds cover the deposit", now, true);
 			notices.announce(r, "payment.approved", payment);
 			notices.announce(r, "booking.confirmed", Map.of());

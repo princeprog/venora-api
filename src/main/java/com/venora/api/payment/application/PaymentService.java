@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -97,13 +98,16 @@ public class PaymentService {
 
 	private final AdvisoryLocks locks;
 
+	private final ApplicationEventPublisher publisher;
+
 	private final Clock clock;
 
 	PaymentService(PaymentAttemptRepository attempts, PaymentProofRepository proofs, PaymentRepository payments,
 			ReceiptRepository receipts, RefundRepository refunds, AdjustmentRepository adjustments, Balances balances,
 			BookingLifecycle lifecycle, ShiftService shifts, RefundService refundService, BusinessAccess access,
 			RequestKeys requestKeys, FileStorage storage, CustomerService customers, BusinessService businesses,
-			BranchService branches, SpaceService spaces, AdvisoryLocks locks, Clock clock) {
+			BranchService branches, SpaceService spaces, AdvisoryLocks locks, ApplicationEventPublisher publisher,
+			Clock clock) {
 		this.attempts = attempts;
 		this.proofs = proofs;
 		this.payments = payments;
@@ -122,6 +126,7 @@ public class PaymentService {
 		this.branches = branches;
 		this.spaces = spaces;
 		this.locks = locks;
+		this.publisher = publisher;
 		this.clock = clock;
 	}
 
@@ -179,6 +184,20 @@ public class PaymentService {
 				() -> submit(ref, in, checked, true));
 	}
 
+	/**
+	 * A player's transfer proof for their share of a booking (the play module checks the share and keeps the request
+	 * key). It waits for review like the guest's own, and once approved is one payment of the booking.
+	 */
+	@Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+	public AttemptView submitShareProof(UUID reservationId, ProofInput in, MultipartFile file) {
+		BookingRef ref = lifecycle.lock(reservationId);
+		if (ref.ended()) {
+			throw ApiException.conflict("invalid_state", "This booking is " + ref.state() + ".");
+		}
+		UploadedFiles.Checked checked = UploadedFiles.check(file, UploadedFiles.PROOFS, MAX_PROOF_BYTES, "file");
+		return submit(ref, in, checked, false);
+	}
+
 	private AttemptView submit(BookingRef ref, ProofInput in, UploadedFiles.Checked checked, boolean byStaff) {
 		PaymentMethod method = method(in.method());
 		if (method == PaymentMethod.CASH) {
@@ -231,6 +250,8 @@ public class PaymentService {
 				if (!ref.ended() && attempt.getAmount() > Math.max(due, 0)) {
 					refundService.owe(payment, attempt.getAmount() - Math.max(due, 0), "Paid more than was due");
 				}
+				publisher.publishEvent(new PaymentEvents.AttemptReviewed(attempt.getBusinessId(), attempt.getId(),
+						ref.id(), payment.getId(), true));
 				return new ReviewResult(attempt.getId(), attempt.getState().value(), payment.getId(),
 						payment.getReceiptNo(), lifecycle.lock(ref.id()).state());
 			}
@@ -241,6 +262,8 @@ public class PaymentService {
 				attempt.reject(ctx.memberId(), now, reason.strip());
 				lifecycle.proofRejected(ref.id(), attempts.existsByReservationIdAndStateAndIdNot(ref.id(),
 						PaymentAttempt.State.SUBMITTED, attempt.getId()), reason.strip());
+				publisher.publishEvent(new PaymentEvents.AttemptReviewed(attempt.getBusinessId(), attempt.getId(),
+						ref.id(), null, false));
 				return new ReviewResult(attempt.getId(), attempt.getState().value(), null, null,
 						lifecycle.lock(ref.id()).state());
 			}

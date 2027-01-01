@@ -90,7 +90,8 @@ class PublicBookingController {
 	QuoteView quote(@Valid @RequestBody QuoteRequest request, HttpServletRequest http) {
 		limiter.check("quote:" + http.getRemoteAddr(), 120, Duration.ofHours(1));
 		return quotes.create(new QuoteInput(request.spaceId(), request.date(), request.start(), request.durationMin(),
-				request.extras() == null ? List.of() : request.extras()));
+				request.extras() == null ? List.of() : request.extras(), request.voucherCode(), request.contactCheckId(),
+				request.customerId()));
 	}
 
 	@GetMapping("/quotes/{quoteId}")
@@ -167,8 +168,13 @@ class PublicBookingController {
 	record RecoveredRequest(@NotBlank @Size(max = 20) String reference) {
 	}
 
+	/**
+	 * {@code contactCheckId}: the guest's verified check, so their membership applies; {@code customerId}: a guest
+	 * picked by staff. {@code voucherCode}: a discount code.
+	 */
 	record QuoteRequest(@NotNull UUID spaceId, @NotNull LocalDate date, @NotNull LocalTime start,
-			@Min(5) @Max(1440) int durationMin, @Size(max = 20) List<ExtraChoice> extras) {
+			@Min(5) @Max(1440) int durationMin, @Size(max = 20) List<ExtraChoice> extras,
+			@Size(max = 40) String voucherCode, UUID contactCheckId, UUID customerId) {
 	}
 
 	record CheckRequest(@NotBlank @Size(max = 80) String slug, @NotBlank String channel,

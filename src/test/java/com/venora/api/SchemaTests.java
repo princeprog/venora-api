@@ -134,6 +134,22 @@ class SchemaTests extends IntegrationTest {
 		rejects("append-only", "delete from platform.activity_logs");
 	}
 
+	@Test
+	void keepsVoucherCodesAndBrandColorsInShape() {
+		rejects("vouchers_code_check", "insert into customer.vouchers (business_id, code, kind, value, starts_at, ends_at) values ('%s', 'lower case', 'amount', 100, now(), now() + interval '1 day')",
+				BUSINESS_1);
+		rejects("vouchers_check", "insert into customer.vouchers (business_id, code, kind, value, starts_at, ends_at) values ('%s', 'HALF', 'percent', 10001, now(), now() + interval '1 day')",
+				BUSINESS_1);
+		run("insert into customer.vouchers (business_id, code, kind, value, starts_at, ends_at) values ('%s', 'SAME-1', 'amount', 100, now(), now() + interval '1 day')",
+				BUSINESS_1);
+		assertThatCode(() -> run("insert into customer.vouchers (business_id, code, kind, value, starts_at, ends_at) values ('%s', 'SAME-1', 'amount', 100, now(), now() + interval '1 day')",
+				BUSINESS_2)).doesNotThrowAnyException();
+		rejects("vouchers_code_uq", "insert into customer.vouchers (business_id, code, kind, value, starts_at, ends_at) values ('%s', 'SAME-1', 'amount', 100, now(), now() + interval '1 day')",
+				BUSINESS_1);
+		rejects("businesses_brand_color_check", "update business.businesses set brand_color = 'blue' where id = '%s'",
+				BUSINESS_1);
+	}
+
 	private void business(String id, String slug, String ownerRole) {
 		run("insert into business.businesses (id, created_by, initial_plan_id, name, slug, type, owner_email, cycle) values ('%s', '%s', '%s', 'Venue', '%s', 'badminton', 'owner@example.com', 'monthly')",
 				id, ADMIN, plan, slug);

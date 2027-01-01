@@ -25,6 +25,7 @@ import com.venora.api.reporting.application.DetailedReports.RefundsReport;
 import com.venora.api.reporting.application.DetailedReports.SourcesReport;
 import com.venora.api.reporting.application.ReportExport;
 import com.venora.api.reporting.application.ReportExport.CsvFile;
+import com.venora.api.reporting.application.PlanChangePreview;
 import com.venora.api.reporting.application.ReportService;
 import com.venora.api.reporting.application.ReportService.CollectionsReport;
 import com.venora.api.reporting.application.ReportService.OutstandingReport;
@@ -50,11 +51,21 @@ class ReportController {
 
 	private final ActivityHistory activity;
 
-	ReportController(ReportService reports, DetailedReports detailed, ReportExport export, ActivityHistory activity) {
+	private final PlanChangePreview planChange;
+
+	ReportController(ReportService reports, DetailedReports detailed, ReportExport export, ActivityHistory activity,
+			PlanChangePreview planChange) {
 		this.reports = reports;
 		this.detailed = detailed;
 		this.export = export;
 		this.activity = activity;
+		this.planChange = planChange;
+	}
+
+	/** Before changing plans: limits the business would be over and features that stop for new work. */
+	@GetMapping("/subscription/plan-change")
+	PlanChangePreview.Preview planChange(@PathVariable UUID businessId, @RequestParam String planCode) {
+		return planChange.preview(businessId, planCode);
 	}
 
 	@GetMapping("/reports/collections")

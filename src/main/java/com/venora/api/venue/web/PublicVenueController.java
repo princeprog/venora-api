@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.venora.api.venue.application.PublicVenueService;
 import com.venora.api.venue.application.PublicVenueService.VenuePage;
 import com.venora.api.venue.application.SpaceService;
+import com.venora.api.venue.application.BrandingService;
+import com.venora.api.venue.application.BrandingService.LogoContent;
 import com.venora.api.venue.application.SpaceService.ImageContent;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -26,9 +28,25 @@ class PublicVenueController {
 
 	private final SpaceService spaces;
 
-	PublicVenueController(PublicVenueService venues, SpaceService spaces) {
+	private final BrandingService branding;
+
+	PublicVenueController(PublicVenueService venues, SpaceService spaces, BrandingService branding) {
 		this.venues = venues;
 		this.spaces = spaces;
+		this.branding = branding;
+	}
+
+	/** The uploaded logo; public once the booking page is published, otherwise for members only. */
+	@GetMapping("/api/v1/venues/{slug}/logo")
+	ResponseEntity<byte[]> logo(@PathVariable String slug) {
+		LogoContent logo = branding.logo(slug);
+		CacheControl cache = logo.isPublic() ? CacheControl.maxAge(Duration.ofDays(7)).cachePublic()
+				: CacheControl.noStore().cachePrivate();
+		return ResponseEntity.ok()
+			.contentType(MediaType.parseMediaType(logo.mimeType()))
+			.cacheControl(cache)
+			.header("X-Content-Type-Options", "nosniff")
+			.body(logo.bytes());
 	}
 
 	@GetMapping("/api/v1/venues/{slug}")

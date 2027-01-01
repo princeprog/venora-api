@@ -44,11 +44,13 @@ public class PublicVenueService {
 
 	private final AmenityRepository amenities;
 
+	private final BrandingService branding;
+
 	private final Clock clock;
 
 	PublicVenueService(BusinessService businesses, BranchService branches, SpaceService spaces,
 			ScheduleService schedule, PolicyService policies, ExtraService extras, AmenityRepository amenities,
-			Clock clock) {
+			BrandingService branding, Clock clock) {
 		this.businesses = businesses;
 		this.branches = branches;
 		this.spaces = spaces;
@@ -56,6 +58,7 @@ public class PublicVenueService {
 		this.policies = policies;
 		this.extras = extras;
 		this.amenities = amenities;
+		this.branding = branding;
 		this.clock = clock;
 	}
 
@@ -86,8 +89,8 @@ public class PublicVenueService {
 						schedule.publicBranchHours(b.id(), today), branchSpaces, offered);
 			})
 			.toList();
-		return new VenuePage(business.name(), business.slug(), business.type(), business.logoUrl(), business.contact(),
-				business.paymentInstructions(), branchPages);
+		return new VenuePage(business.name(), business.slug(), business.type(), business.shownLogoUrl(),
+				business.contact(), business.paymentInstructions(), branchPages, branding.forPublicPage(business));
 	}
 
 	/** The published business behind a booking page, or 404 when the page is private. */
@@ -98,8 +101,10 @@ public class PublicVenueService {
 			.orElseThrow(() -> ApiException.notFound("Venue"));
 	}
 
+	/** {@code branding} is set only while the plan includes custom branding. */
 	public record VenuePage(String name, String slug, String type, String logoUrl, Map<String, Object> contact,
-			Map<String, Object> paymentInstructions, List<PublicBranch> branches) {
+			Map<String, Object> paymentInstructions, List<PublicBranch> branches,
+			BrandingService.PublicBranding branding) {
 	}
 
 	public record PublicBranch(UUID id, String name, String address, String timeZone, String phone,
