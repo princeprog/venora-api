@@ -391,6 +391,9 @@ class FrontDeskAcceptanceTests extends IntegrationTest {
 		MvcResult stream = rawMvc.perform(get(uri).cookie(venue.owner().session()).accept(MediaType.TEXT_EVENT_STREAM))
 			.andReturn();
 		assertThat(stream.getRequest().isAsyncStarted()).isTrue();
+		// Proxies (the web app's, nginx) must not compress or buffer the stream, or events arrive late.
+		assertThat(stream.getResponse().getHeader("Cache-Control")).contains("no-transform");
+		assertThat(stream.getResponse().getHeader("X-Accel-Buffering")).isEqualTo("no");
 		expect(api.post("/api/v1/businesses/" + venue.id() + "/blocks", Map.of("branchId", venue.branchId(),
 				"spaceIds", List.of(venue.spaceId()), "startsAt", "2027-03-06T08:00", "endsAt", "2027-03-06T10:00",
 				"reason", "Floor repair"), venue.owner().session()), 201);

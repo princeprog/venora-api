@@ -7,12 +7,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,11 +37,22 @@ class SecurityConfig {
 			"/api/v1/waitlist-entries", "/api/v1/waitlist-offers/**", "/api/v1/shares/**",
 			"/api/v1/contact-checks", "/api/v1/contact-checks/*/verify" };
 
+	/** The XSRF-TOKEN cookie, readable by the web app's scripts. Sign-in and sign-out replace it. */
 	@Bean
-	SecurityFilterChain apiSecurity(HttpSecurity http, SessionAuthenticationFilter sessions, JsonMapper json)
-			throws Exception {
-		http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-			.csrf(csrf -> csrf.spa())
+	CsrfTokenRepository csrfTokens() {
+		return CookieCsrfTokenRepository.withHttpOnlyFalse();
+	}
+
+	@Bean
+	SecurityFilterChain apiSecurity(HttpSecurity http, SessionAuthenticationFilter sessions, JsonMapper json,
+			CsrfTokenRepository csrfTokens) throws Exception {
+		// No servlet sessions: every request signs in from Venora's session cookie and the context lives only for
+		// the request. Servlet session management stays off, because it would treat each request as a new sign-in
+		// and replace the CSRF token, so two changes sent together could fail. AuthController replaces the token
+		// when a session starts or ends.
+		http.sessionManagement(s -> s.disable())
+			.securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
+			.csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokens))
 			.httpBasic(b -> b.disable())
 			.formLogin(f -> f.disable())
 			.logout(l -> l.disable())

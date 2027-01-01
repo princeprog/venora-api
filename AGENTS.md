@@ -16,6 +16,7 @@ Backend for Venora. Read `../CLAUDE.md` first for the product, the rules that mu
 - Migrations go in `src/main/resources/db/migration` as `V1__description.sql`. Hibernate only validates the schema. Never edit a migration that has been applied; add a new one.
 - Put every table in its area's schema, never in `public`. See PostgreSQL schemas in `../docs/data-model.md`.
 - Tests use the separate database `venora-db-test` (`VENORA_TEST_DB_URL` to change it) and roll back their data.
+- The web app's browser tests start this API with the `e2e` profile (`application-e2e.properties`): port 8081, database `venora-db-e2e`, and a platform admin `admin@venora.test` with a test-only password. `config/E2eDatabaseReset` drops every schema and migrates again on each start, and refuses any database whose name does not end in `-e2e`. Because messages are log-only, the profile also keeps recent messages in memory (`messaging/application/RecordingChannel`), and the platform admin can read those sent to one address at `GET /api/v1/admin/e2e/messages?to=`, so a test can use a guest's verification code. Neither exists outside the `e2e` profile.
 
 ## Commands (Windows)
 
@@ -28,7 +29,7 @@ Backend for Venora. Read `../CLAUDE.md` first for the product, the rules that mu
 - One package per module under `com.venora.api`: `identity`, `business`, `access`, `billing`, `venue`, `customer`, `booking`, `payment`, `messaging`, `reporting`, `play`, `platform`. Each has `domain` (entities and Spring Data repositories), `application` (transactional services, the module's public API) and `web` (controllers and request records).
 - Another module may call only a module's `application` services. `ArchitectureTests` enforces this: `domain` classes are private to their module, and nothing depends on `web`.
 - Reference other modules' rows by UUID, not JPA associations.
-- `shared`: `BaseEntity` (UUIDv7 id, timestamps), `ApiException` (status + stable `code`), `Tokens` (random tokens and SHA-256 digests), `CurrentUser`, security config. `config/VenoraProperties` holds `venora.*` settings.
+- `shared`: `BaseEntity` (UUIDv7 id, timestamps), `ApiException` (status + stable `code`), `Tokens` (random tokens and SHA-256 digests), `CurrentUser`, security config. Security keeps no servlet sessions (session management is off and the context lives in the request), so the CSRF token is not replaced on every request; `AuthController` drops it when a session starts or ends through the shared `CsrfTokenRepository` bean. `config/VenoraProperties` holds `venora.*` settings.
 - More in `shared`: `Money` (centavos and basis points, half-up rounding), `FileStorage` and `UploadedFiles` (private files, type checked by content), `json.TimeJson` (local times as `HH:mm`; `24:00` is midnight at the end of the day and maps to `LocalTime.MAX`, which Hibernate binds directly so PostgreSQL stores `24:00`).
 - Field errors are 400 `invalid_input` with an `errors` map (`ApiException.invalidField`). Other rule failures are 409 with a specific `code`.
 - A setup step owned by another module implements `venue.application.SetupStep`.
@@ -38,12 +39,15 @@ Backend for Venora. Read `../CLAUDE.md` first for the product, the rules that mu
 - Append-only entities are `@Immutable`. Write history with `ActivityRecorder` inside the same transaction.
 - Time comes from the injected `Clock`, never `Instant.now()` without it.
 - Payments reach bookings only through `booking.application.BookingLifecycle` (lock, proof submitted, funds verified, proof rejected, balance changed). Booking publishes `BookingEvents` (Adjusted, Canceled, Expired) inside its transaction; the payment module's `@EventListener`s record adjustments and open refunds in the same transaction. `ReservationBalances` is implemented by `payment.application.Balances`.
-- Messages: `messaging.application.NotificationPlanner` (an `OutboxHandler`) plans notifications; `NotificationSender` delivers through `MessageChannel` (`LogChannel` for now). Add a topic's text in `Templates`. The live calendar is `booking.web.CalendarStream`, another `OutboxHandler`; its events carry ids and state only.
+- Subscription billing (`billing`): `InvoiceService` issues invoices (numbers under an advisory lock), `BillingPaymentService` takes owner submissions and platform-admin reviews, `SubscriptionLifecycle` moves states on their dates and issues renewals. `SubscriptionRules.effectiveState` is the time-aware state used by access checks. Never mix this with the `payment` module, which is guests paying venues.
+- Reports (`reporting`): read-only SQL through `JdbcClient` across schemas, behind `BusinessAccess.requireRead(…, reports.view)`; dates in each branch's time zone. Add a report to `ReportService` and its CSV to `ReportExport`.
+- Messages: `messaging.application.NotificationPlanner` (an `OutboxHandler`) plans notifications; `NotificationSender` delivers through `MessageChannel` (`LogChannel` for now). Add a topic's text in `Templates`. The live calendar is `booking.web.CalendarStream`, another `OutboxHandler`; its events carry ids and state only. The stream response carries `Cache-Control: no-transform` and `X-Accel-Buffering: no`; without them the web app's proxy gzips it and holds events back.
 
 ## Tests
 
 - Extend `support/IntegrationTest`: full app, MockMvc, empty tables before each test, and a `MutableClock` starting at 2027-03-01T00:00Z (`clock.setManila("2027-03-05T16:00")`).
-- Scheduled jobs are off in tests (`venora.jobs.enabled=false`); call them directly (`HoldExpiry.expireDue()`, `HoldExpiry.escalateOverdueReviews()`, `OutboxDispatcher.dispatchPending()`, `NotificationSender.sendDue()`).
+- Scheduled jobs are off in tests (`venora.jobs.enabled=false`); call them directly (`HoldExpiry.expireDue()`, `HoldExpiry.escalateOverdueReviews()`, `OutboxDispatcher.dispatchPending()`, `NotificationSender.sendDue()`, `SubscriptionLifecycle.run()`).
+- The trial ends 14 days after the owner is approved. A test that books after 2027-03-15 must pay the first invoice (owner `POST /businesses/{id}/invoices`, submit a payment, platform admin approves).
 - Sessions time out after 12 idle hours: after moving the clock by days, sign in again (`fixtures.signIn(email)`).
 - `RecordingCodeSender` keeps the last guest code per destination (`codes.lastCode(email)`). `fixtures.guestHold(venue, date, start, minutes, email)` books like the public page.
 - Use `TestApi` (`api.post(uri, body, session)`) and `Fixtures` (`person`, `signIn`, `platformAdmin`, `venue`, `staff`, `readyVenue`) to act like the web app. `readyVenue(slug)` is a published venue with Court A (06:00-24:00, ₱450, Friday 17:00-22:00 ₱600, 50% deposit).

@@ -72,9 +72,19 @@ public class Subscription extends BaseEntity {
 		this.termStart = start;
 		this.termEnd = end;
 		this.graceEnd = null;
-		this.state = State.ACTIVE;
+		this.cancelAt = null;
+		if (state != State.SUSPENDED) {
+			this.state = State.ACTIVE;
+		}
 	}
 
+	/** Undoes a scheduled cancellation before it takes effect. */
+	public void resume(State next) {
+		this.cancelAt = null;
+		this.state = next;
+	}
+
+	/** A renewal missed its date: normal access continues until {@code graceEnd}. */
 	public void enterGrace(Instant graceEnd) {
 		this.graceEnd = graceEnd;
 		this.state = State.PAST_DUE;

@@ -4,7 +4,9 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -45,11 +47,18 @@ class CalendarController {
 		return calendar.frontDesk(businessId, branchId);
 	}
 
-	/** Server-Sent Events: {@code calendar} events name what changed; refetch after any reconnect. */
+	/**
+	 * Server-Sent Events: {@code calendar} events name what changed; refetch after any reconnect. {@code no-transform}
+	 * and {@code X-Accel-Buffering} keep the web app's proxy and any reverse proxy from compressing or buffering the
+	 * stream, which would hold events back.
+	 */
 	@GetMapping(path = "/calendar/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-	SseEmitter stream(@PathVariable UUID businessId, @RequestParam UUID branchId) {
+	ResponseEntity<SseEmitter> stream(@PathVariable UUID businessId, @RequestParam UUID branchId) {
 		calendar.requireView(businessId, branchId);
-		return stream.subscribe(businessId, branchId);
+		return ResponseEntity.ok()
+			.cacheControl(CacheControl.noCache().noTransform())
+			.header("X-Accel-Buffering", "no")
+			.body(stream.subscribe(businessId, branchId));
 	}
 
 }

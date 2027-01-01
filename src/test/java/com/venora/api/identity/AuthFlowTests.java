@@ -112,6 +112,22 @@ class AuthFlowTests extends IntegrationTest {
 	}
 
 	@Test
+	void keepsTheCsrfTokenDuringASessionAndReplacesItOnSignIn() {
+		var ana = fixtures.person("ana@example.com", "Ana");
+
+		var me = mvc.get().uri("/api/v1/me").cookie(ana.session(), new Cookie("XSRF-TOKEN", "token-from-before")).exchange();
+		assertThat(me).hasStatusOk();
+		assertThat(me.getResponse().getCookie("XSRF-TOKEN")).as("a signed-in request keeps the token").isNull();
+
+		var login = api.post("/api/v1/auth/login", Map.of("email", "ana@example.com", "password", Fixtures.PASSWORD),
+				null);
+		assertThat(login).hasStatusOk();
+		Cookie dropped = login.getResponse().getCookie("XSRF-TOKEN");
+		assertThat(dropped).as("signing in drops the token used before").isNotNull();
+		assertThat(dropped.getMaxAge()).isZero();
+	}
+
+	@Test
 	void signingOutEndsTheSession() {
 		var ana = fixtures.person("ana@example.com", "Ana");
 

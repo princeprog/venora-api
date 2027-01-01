@@ -84,4 +84,12 @@ public class SubscriptionEvent extends BaseEntity {
 		return effectiveAt;
 	}
 
+	public UUID getActorId() {
+		return actorId;
+	}
+
+	public Map<String, Object> getDetails() {
+		return details;
+	}
+
 }

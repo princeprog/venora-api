@@ -34,7 +34,7 @@ class NotificationPlanner implements OutboxHandler {
 
 	@Override
 	public boolean handles(String topic) {
-		return Templates.GUEST.contains(topic) || Templates.MANAGERS.contains(topic);
+		return Templates.GUEST.contains(topic) || Templates.MANAGERS.contains(topic) || Templates.OWNERS.contains(topic);
 	}
 
 	@Override
@@ -52,6 +52,11 @@ class NotificationPlanner implements OutboxHandler {
 			else if (phone != null) {
 				plan(message, Notification.Channel.SMS, phone, null);
 			}
+			return;
+		}
+		if (Templates.OWNERS.contains(message.topic())) {
+			staff.withPermission(message.businessId(), null, Permissions.BILLING_MANAGE)
+				.forEach(c -> plan(message, Notification.Channel.EMAIL, c.email(), c.userId()));
 			return;
 		}
 		String branch = text(p.get("branchId"));

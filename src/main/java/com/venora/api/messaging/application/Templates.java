@@ -18,9 +18,15 @@ final class Templates {
 	/** Sent to managers of the branch. */
 	static final Set<String> MANAGERS = Set.of("review.overdue", "shift.difference");
 
+	/** Venora's own billing messages, sent to the business's owners. */
+	static final Set<String> OWNERS = Set.of("billing.invoice_issued", "billing.payment_approved",
+			"billing.payment_rejected", "billing.past_due", "billing.expired", "billing.suspended");
+
 	static final String HIDDEN_LINK = "[private link]";
 
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
+
+	private static final String VENORA = "\n\nVenora";
 
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH);
 
@@ -77,6 +83,36 @@ final class Templates {
 			case "shift.difference" -> new Rendered("Shift closed with a difference at " + v.s("branchName"),
 					"A register shift at " + v.s("branchName") + " closed at " + v.time("closedAt")
 							+ " with a difference:\n" + v.differences());
+			case "billing.invoice_issued" -> new Rendered(
+					"Venora invoice " + v.s("number") + ": " + v.money("total") + " due " + v.day("dueAt"),
+					"Your " + v.s("planName") + " plan invoice " + v.s("number") + " for " + v.day("periodStart")
+							+ " to " + v.day("periodEnd") + " is " + v.money("total") + ", due " + v.day("dueAt")
+							+ ".\nPay by GCash, Maya or bank transfer, then submit the reference under Subscription in"
+							+ " Venora Business." + VENORA);
+			case "billing.payment_approved" -> new Rendered(
+					"Receipt " + v.s("receiptNo") + " for Venora invoice " + v.s("number"),
+					"We verified " + v.money("amount") + " by " + v.method() + " (reference " + v.s("reference")
+							+ ") for invoice " + v.s("number") + "."
+							+ (v.has("termEnd") && Boolean.TRUE.equals(v.p().get("activated"))
+									? "\nYour " + v.s("planName") + " plan runs until " + v.day("termEnd") + "." : "")
+							+ VENORA);
+			case "billing.payment_rejected" -> new Rendered(
+					"We could not verify your payment for Venora invoice " + v.s("number"),
+					"We could not verify " + v.money("amount") + " by " + v.method() + " (reference "
+							+ v.s("reference") + "): " + v.s("reason")
+							+ "\nCheck the transfer and submit it again under Subscription." + VENORA);
+			case "billing.past_due" -> new Rendered("Your Venora subscription is past due",
+					"The renewal of your " + v.s("planName") + " plan for " + v.s("businessName")
+							+ " has not been paid. Everything keeps working until " + v.day("graceEnd")
+							+ ". After that, new bookings, spaces and staff pause until you renew." + VENORA);
+			case "billing.expired" -> new Rendered("Your Venora subscription has expired",
+					"The subscription for " + v.s("businessName") + " has expired. " + v.s("reason")
+							+ ".\nNew bookings, spaces and staff are paused. Sign-in, existing bookings and exports"
+							+ " still work. Renew under Subscription to continue." + VENORA);
+			case "billing.suspended" -> new Rendered("Your Venora subscription is suspended",
+					"The Venora platform team suspended the subscription for " + v.s("businessName") + ": "
+							+ v.s("reason") + "\nNew bookings, spaces and staff are paused. Reply to the platform team"
+							+ " to resolve it." + VENORA);
 			default -> throw new IllegalArgumentException("No template for " + template);
 		};
 	}
@@ -104,6 +140,16 @@ final class Templates {
 
 		String time(String key) {
 			return has(key) ? Instant.parse(s(key)).atZone(zone()).format(TIME) : "";
+		}
+
+		/** A date, or an instant shown as its date in the time zone. */
+		String day(String key) {
+			if (!has(key)) {
+				return "";
+			}
+			String text = s(key);
+			return text.length() == 10 ? java.time.LocalDate.parse(text).format(DAY)
+					: Instant.parse(text).atZone(zone()).format(DAY);
 		}
 
 		String when() {
