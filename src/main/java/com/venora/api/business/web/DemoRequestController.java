@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.venora.api.business.application.DemoRequestService;
 import com.venora.api.business.application.DemoRequestService.DemoRequestView;
-import com.venora.api.shared.web.RateLimiter;
+import com.venora.api.shared.ratelimit.RateLimiter;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;

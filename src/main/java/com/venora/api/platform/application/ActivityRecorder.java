@@ -40,6 +40,12 @@ public class ActivityRecorder {
 		record(new Entry(businessId, null, null, action, subjectKind, subjectId, before, after, reason));
 	}
 
+	/** Whether the business has any entry with this action. */
+	@Transactional(readOnly = true)
+	public boolean exists(UUID businessId, String action) {
+		return logs.existsByBusinessIdAndAction(businessId, action);
+	}
+
 	public record Entry(UUID businessId, UUID actorId, UUID caseId, String action, String subjectKind, UUID subjectId,
 			Map<String, Object> before, Map<String, Object> after, String reason) {
 	}

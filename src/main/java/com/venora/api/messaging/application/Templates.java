@@ -1,0 +1,156 @@
+package com.venora.api.messaging.application;
+
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Message text for each event. Times use the branch time zone; money is in pesos. */
+final class Templates {
+
+	/** Sent to the guest's saved email, or phone when there is no email. */
+	static final Set<String> GUEST = Set.of("booking.held", "booking.confirmed", "booking.expired", "booking.canceled",
+			"booking.moved", "payment.approved", "payment.rejected", "refund.completed");
+
+	/** Sent to managers of the branch. */
+	static final Set<String> MANAGERS = Set.of("review.overdue", "shift.difference");
+
+	static final String HIDDEN_LINK = "[private link]";
+
+	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
+
+	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH);
+
+	private Templates() {
+	}
+
+	record Rendered(String subject, String body) {
+	}
+
+	static Rendered render(String template, Map<String, Object> payload) {
+		V v = new V(payload);
+		String ref = v.s("reference");
+		String hello = "Hi " + v.s("customerName") + ",\n\n";
+		String sign = "\n\n" + v.s("businessName");
+		return switch (template) {
+			case "booking.held" -> new Rendered("Pay the deposit to keep booking " + ref,
+					hello + "Your booking is held: " + v.when() + ", " + v.s("spaceName") + ", " + v.s("branchName")
+							+ ".\nPay the " + v.money("deposit") + " deposit by " + v.time("holdUntil")
+							+ " and upload your proof here:\n" + v.s("link") + "\n\nReference: " + ref + sign);
+			case "booking.confirmed" -> new Rendered("Booking " + ref + " is confirmed",
+					hello + "You're booked: " + v.when() + ", " + v.s("spaceName") + ", " + v.s("branchName") + ", "
+							+ v.s("branchAddress") + ".\nPaid so far: " + v.money("paid") + ". Balance: "
+							+ v.money("balance") + ".\n"
+							+ (v.has("link") ? "Manage your booking: " + v.s("link")
+									: "Manage it from the link in your first message.")
+							+ "\n\nReference: " + ref + sign);
+			case "booking.expired" -> new Rendered("Booking " + ref + " has expired",
+					hello + "Your booking for " + v.when() + " has expired. " + v.s("reason")
+							+ "\nThe time is open again if you would like to book it." + sign);
+			case "booking.canceled" -> new Rendered("Booking " + ref + " is canceled",
+					hello + "Your booking for " + v.when() + " is canceled. " + v.s("reason")
+							+ (v.num("fee") > 0 ? "\nThe deposit of " + v.money("fee") + " is kept as a late cancellation fee." : "")
+							+ (v.num("refundDue") > 0 ? "\nWe will return " + v.money("refundDue") + " to you." : "") + sign);
+			case "booking.moved" -> new Rendered("Booking " + ref + " has a new time",
+					hello + "Your booking is now " + v.when() + ", " + v.s("spaceName") + ", " + v.s("branchName")
+							+ ".\nBalance: " + v.money("balance") + ".\n\nReference: " + ref + sign);
+			case "payment.approved" -> new Rendered("Receipt " + v.s("receiptNo") + " for booking " + ref,
+					hello + "We received " + v.money("amount") + " by " + v.method() + " for " + v.when()
+							+ ".\nPaid so far: " + v.money("paid") + ". Balance: " + v.money("balance")
+							+ ".\nReceipt: " + v.s("receiptNo") + sign);
+			case "payment.rejected" -> new Rendered("We could not accept your payment proof for " + ref,
+					hello + "Your payment proof for " + v.when() + " was not accepted: " + v.s("reason")
+							+ (v.has("correctionUntil") ? "\nSend a corrected proof by " + v.time("correctionUntil")
+									+ " from your checkout link to keep the booking." : "")
+							+ sign);
+			case "refund.completed" -> new Rendered("Refund sent for booking " + ref,
+					hello + "We sent you " + v.money("amount") + "."
+							+ (v.s("refundReference").isEmpty() ? "" : " Reference: " + v.s("refundReference") + ".")
+							+ sign);
+			case "review.overdue" -> new Rendered("Payment proof waiting: " + ref,
+					"A guest's payment proof for " + ref + " (" + v.when() + ", " + v.s("spaceName") + ", "
+							+ v.s("branchName") + ") has waited more than 15 minutes for review.\n"
+							+ "The time stays blocked until someone approves or rejects it.");
+			case "shift.difference" -> new Rendered("Shift closed with a difference at " + v.s("branchName"),
+					"A register shift at " + v.s("branchName") + " closed at " + v.time("closedAt")
+							+ " with a difference:\n" + v.differences());
+			default -> throw new IllegalArgumentException("No template for " + template);
+		};
+	}
+
+	private record V(Map<String, Object> p) {
+
+		boolean has(String key) {
+			Object value = p.get(key);
+			return value != null && !value.toString().isBlank();
+		}
+
+		String s(String key) {
+			Object value = p.get(key);
+			return value == null ? "" : value.toString();
+		}
+
+		long num(String key) {
+			Object value = p.get(key);
+			return value instanceof Number n ? n.longValue() : 0;
+		}
+
+		ZoneId zone() {
+			return has("timeZone") ? ZoneId.of(s("timeZone")) : ZoneId.of("Asia/Manila");
+		}
+
+		String time(String key) {
+			return has(key) ? Instant.parse(s(key)).atZone(zone()).format(TIME) : "";
+		}
+
+		String when() {
+			if (!has("startsAt")) {
+				return "";
+			}
+			var start = Instant.parse(s("startsAt")).atZone(zone());
+			var end = Instant.parse(s("endsAt")).atZone(zone());
+			return start.format(DAY) + ", " + start.format(TIME) + " to " + end.format(TIME);
+		}
+
+		String money(String key) {
+			return peso(num(key));
+		}
+
+		String method() {
+			return switch (s("method")) {
+				case "gcash" -> "GCash";
+				case "maya" -> "Maya";
+				case "bank_transfer" -> "bank transfer";
+				default -> s("method");
+			};
+		}
+
+		@SuppressWarnings("unchecked")
+		String differences() {
+			StringBuilder text = new StringBuilder();
+			if (p.get("differences") instanceof List<?> list) {
+				for (Object item : list) {
+					Map<String, Object> d = (Map<String, Object>) item;
+					V row = new V(d);
+					text.append("- ").append(row.method().isEmpty() ? "cash" : row.method())
+						.append(": expected ").append(row.money("expected"))
+						.append(", counted ").append(row.money("counted"))
+						.append(". Note: ").append(row.s("notes")).append('\n');
+				}
+			}
+			return text.toString();
+		}
+
+	}
+
+	static String peso(long centavos) {
+		long abs = Math.abs(centavos);
+		String text = "₱" + String.format(Locale.ENGLISH, "%,d", abs / 100)
+				+ (abs % 100 == 0 ? "" : String.format(Locale.ENGLISH, ".%02d", abs % 100));
+		return centavos < 0 ? "-" + text : text;
+	}
+
+}

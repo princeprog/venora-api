@@ -1,4 +1,4 @@
-package com.venora.api.shared.web;
+package com.venora.api.shared.ratelimit;
 
 import java.time.Clock;
 import java.time.Duration;

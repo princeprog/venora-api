@@ -19,10 +19,13 @@ public class Fixtures {
 
 	private final AccountService accounts;
 
+	private final RecordingCodeSender codes;
+
 	private TestApi api;
 
-	Fixtures(AccountService accounts) {
+	Fixtures(AccountService accounts, RecordingCodeSender codes) {
 		this.accounts = accounts;
+		this.codes = codes;
 	}
 
 	void use(TestApi api) {
@@ -149,8 +152,44 @@ public class Fixtures {
 				"weekday", 5, "starts", "17:00", "ends", "22:00", "hourlyRate", 60000, "validFrom", "2027-01-01"), owner));
 		ok(api.post(base + "/spaces/" + spaceId + "/policies", policy("2027-01-01"), owner));
 		ok(api.post(base + "/spaces/" + spaceId + "/publish", Map.of("published", true), owner));
+		var test = ok(api.post(base + "/setup/test-booking", Map.of("spaceId", spaceId), owner));
+		if (!api.body(test).get("passed").asBoolean()) {
+			throw new AssertionError("Setup test failed: " + api.body(test));
+		}
 		ok(api.post(base + "/publish", Map.of("published", true), owner));
 		return new ReadyVenue(venue, branchId, spaceId, slug);
+	}
+
+	/** A guest quote for a local date and time, as the booking page would ask. */
+	public org.springframework.test.web.servlet.assertj.MvcTestResult quote(UUID spaceId, String date, String start,
+			int durationMin) {
+		return api.post("/api/v1/quotes",
+				Map.of("spaceId", spaceId, "date", date, "start", start, "durationMin", durationMin), null);
+	}
+
+	/** Sends a code to the email and types it in. Returns the verified check's id. */
+	public UUID verifiedEmail(String slug, String email) {
+		var started = ok(api.post("/api/v1/contact-checks",
+				Map.of("slug", slug, "channel", "email", "destination", email), null));
+		UUID checkId = UUID.fromString(api.body(started).get("id").asString());
+		ok(api.post("/api/v1/contact-checks/" + checkId + "/verify", Map.of("code", codes.lastCode(email)), null));
+		return checkId;
+	}
+
+	/** The hold request a guest's browser sends, with its own request key. */
+	public org.springframework.test.web.servlet.assertj.MvcTestResult hold(UUID quoteId, UUID checkId, String name,
+			String requestKey) {
+		return api.post("/api/v1/holds",
+				Map.of("quoteId", quoteId, "contactCheckId", checkId, "name", name, "acceptTerms", true), null,
+				Map.of("Idempotency-Key", requestKey));
+	}
+
+	/** A guest books from the public page: verify email, quote, hold. Returns the hold response body. */
+	public tools.jackson.databind.JsonNode guestHold(ReadyVenue venue, String date, String start, int durationMin,
+			String email) {
+		UUID checkId = verifiedEmail(venue.slug(), email);
+		UUID quoteId = id(ok(quote(venue.spaceId(), date, start, durationMin)));
+		return api.body(ok(hold(quoteId, checkId, "Guest " + email, UUID.randomUUID().toString())));
 	}
 
 	public static Map<String, Object> policy(String startDate) {
@@ -170,7 +209,7 @@ public class Fixtures {
 		return result;
 	}
 
-	private UUID id(org.springframework.test.web.servlet.assertj.MvcTestResult result) {
+	public UUID id(org.springframework.test.web.servlet.assertj.MvcTestResult result) {
 		return UUID.fromString(api.body(result).get("id").asString());
 	}
 

@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface ActivityLogRepository extends JpaRepository<ActivityLog, UUID> {
 
+	boolean existsByBusinessIdAndAction(UUID businessId, String action);
+
 	@Query("""
 			select a from ActivityLog a
 			where a.businessId = :businessId

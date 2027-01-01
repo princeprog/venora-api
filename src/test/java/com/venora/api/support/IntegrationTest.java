@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({ TestClockConfig.class, Fixtures.class })
+@Import({ TestClockConfig.class, Fixtures.class, RecordingCodeSender.class })
 public abstract class IntegrationTest {
 
 	@Autowired
@@ -43,7 +43,10 @@ public abstract class IntegrationTest {
 	private LoginThrottle throttle;
 
 	@Autowired
-	private com.venora.api.shared.web.RateLimiter rateLimiter;
+	private com.venora.api.shared.ratelimit.RateLimiter rateLimiter;
+
+	@Autowired
+	protected RecordingCodeSender codes;
 
 	protected TestApi api;
 
@@ -52,6 +55,7 @@ public abstract class IntegrationTest {
 		cleaner.clean();
 		throttle.clear();
 		rateLimiter.clear();
+		codes.clear();
 		clock.set(java.time.Instant.parse("2027-03-01T00:00:00Z"));
 		api = new TestApi(mvc, json);
 		fixtures.use(api);

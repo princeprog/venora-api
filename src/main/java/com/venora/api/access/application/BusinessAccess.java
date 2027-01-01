@@ -82,6 +82,15 @@ public class BusinessAccess {
 		return context;
 	}
 
+	/** The signed-in person's membership, if any, without failing. */
+	@Transactional(readOnly = true)
+	public java.util.Optional<AccessContext> find(UUID businessId) {
+		return CurrentUser.findId()
+			.flatMap(userId -> members.findByBusinessIdAndUserId(businessId, userId))
+			.filter(BusinessMember::isActive)
+			.map(this::context);
+	}
+
 	/** Any active member of the business. */
 	@Transactional(readOnly = true)
 	public AccessContext member(UUID businessId) {

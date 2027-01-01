@@ -1,4 +1,4 @@
-package com.venora.api.shared.web;
+package com.venora.api.shared.json;
 
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
