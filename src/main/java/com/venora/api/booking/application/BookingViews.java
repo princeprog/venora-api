@@ -4,9 +4,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -43,9 +46,25 @@ public class BookingViews {
 			.toList();
 	}
 
+	/** Balances of many bookings in a few queries, for lists. */
+	Map<UUID, Balance> balances(Collection<Reservation> list) {
+		ReservationBalances provider = balances.getIfAvailable();
+		Map<UUID, Long> totals = list.stream().collect(Collectors.toMap(Reservation::getId, Reservation::getTotal));
+		if (provider == null) {
+			Map<UUID, Balance> unpaid = new HashMap<>();
+			totals.forEach((id, total) -> unpaid.put(id, Balance.unpaid(total)));
+			return unpaid;
+		}
+		return provider.of(totals);
+	}
+
 	ReservationView staff(Reservation r, String spaceName, String branchName, ZoneId zone, CustomerView customer,
 			boolean withItems) {
-		Balance b = balance(r);
+		return staff(r, spaceName, branchName, zone, customer, withItems, balance(r));
+	}
+
+	ReservationView staff(Reservation r, String spaceName, String branchName, ZoneId zone, CustomerView customer,
+			boolean withItems, Balance b) {
 		var start = r.getStartsAt().atZone(zone);
 		var end = r.getEndsAt().atZone(zone);
 		return new ReservationView(r.getId(), r.getReference(), r.getState().value(), r.getSource().value(),

@@ -80,7 +80,7 @@ public class BusinessService {
 
 	@Transactional(readOnly = true)
 	public List<BusinessView> search(String query) {
-		String q = query == null || query.isBlank() ? null : query.strip();
+		String q = query == null ? "" : query.strip().toLowerCase(java.util.Locale.ROOT);
 		return businesses.search(q).stream().map(BusinessView::of).toList();
 	}
 

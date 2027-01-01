@@ -101,10 +101,11 @@ public class ReservationQueries {
 		Map<UUID, CustomerView> people = customers.byIds(businessId,
 				found.stream().map(Reservation::getCustomerId).collect(Collectors.toSet()));
 		Map<UUID, SpaceView> spaceViews = spaces.findAll(found.stream().map(Reservation::getSpaceId).collect(Collectors.toSet()));
+		Map<UUID, ReservationBalances.Balance> money = views.balances(found);
 		return found.stream().map(r -> {
 			BranchView b = visible.get(r.getBranchId());
 			return views.staff(r, spaceViews.get(r.getSpaceId()).name(), b.name(), b.zone(), people.get(r.getCustomerId()),
-					false);
+					false, money.get(r.getId()));
 		}).toList();
 	}
 

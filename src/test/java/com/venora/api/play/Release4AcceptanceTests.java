@@ -167,10 +167,18 @@ class Release4AcceptanceTests extends IntegrationTest {
 		JsonNode paused = expect(api.get(games(gameId), null), 200);
 		assertThat(paused.get("state").asString()).isEqualTo("paused");
 		assertThat(paused.get("start").asString()).startsWith("20:00");
+		assertThat(jdbc.sql("""
+				select g.starts_at = r.starts_at from play.games g join booking.reservations r on r.id = g.reservation_id
+				where g.id = :id""").param("id", gameId).query(Boolean.class).single()).isTrue();
 		assertThat(topics("play.paused")).hasSize(4);
 		assertThat(code(api.post(games(gameId) + "/join", null, players.get(1).session()))).isEqualTo("game_not_open");
 		assertThat(expect(api.post(games(gameId) + "/publish", null, org.session()), 200).get("state").asString())
 			.isEqualTo("open");
+		assertThat(expect(api.get("/api/v1/play/games?sport=basketball", null), 200)).hasSize(1);
+
+		// Once the booking's new time starts, the game is no longer listed.
+		clock.setManila("2027-03-05T20:00");
+		assertThat(expect(api.get("/api/v1/play/games", null), 200)).isEmpty();
 	}
 
 	@Test

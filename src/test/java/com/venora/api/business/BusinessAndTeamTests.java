@@ -23,6 +23,20 @@ class BusinessAndTeamTests extends IntegrationTest {
 	}
 
 	@Test
+	void thePlatformTeamListsAndSearchesBusinesses() {
+		var admin = fixtures.platformAdmin();
+		fixtures.pendingBusiness(admin, "banilad", "starter");
+		fixtures.pendingBusiness(admin, "talisay", "professional");
+
+		var all = api.get("/api/v1/admin/businesses", admin.session());
+		var found = api.get("/api/v1/admin/businesses?query=TALI", admin.session());
+
+		assertThat(all).hasStatus(200);
+		assertThat(api.body(all).valueStream().map(b -> b.get("slug").asString())).containsExactly("talisay", "banilad");
+		assertThat(api.body(found).valueStream().map(b -> b.get("slug").asString())).containsExactly("talisay");
+	}
+
+	@Test
 	void rejectsADuplicateBookingPageAddress() {
 		var admin = fixtures.platformAdmin();
 		fixtures.pendingBusiness(admin, "banilad", "starter");

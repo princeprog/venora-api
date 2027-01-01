@@ -28,6 +28,7 @@ import com.venora.api.booking.domain.Allocation;
 import com.venora.api.booking.domain.AllocationRepository;
 import com.venora.api.booking.domain.BlockedSchedule;
 import com.venora.api.booking.domain.BlockedScheduleRepository;
+import com.venora.api.booking.domain.Quote;
 import com.venora.api.booking.domain.QuoteRepository;
 import com.venora.api.booking.domain.Reservation;
 import com.venora.api.booking.domain.ReservationRepository;
@@ -123,11 +124,12 @@ public class CalendarService {
 			.stream()
 			.filter(b -> b.getState() == BlockedSchedule.State.ACTIVE)
 			.toList();
-		Map<UUID, Set<UUID>> blockResources = closures.stream()
-			.collect(Collectors.toMap(BlockedSchedule::getId, b -> allocations.findByBlockIdAndReleasedAtIsNull(b.getId())
-				.stream()
-				.map(Allocation::getResourceId)
-				.collect(Collectors.toSet())));
+		Map<UUID, Set<UUID>> blockResources = closures.isEmpty() ? Map.of()
+				: allocations.findByBlockIdInAndReleasedAtIsNull(closures.stream().map(BlockedSchedule::getId).toList())
+					.stream()
+					.collect(Collectors.groupingBy(Allocation::getBlockId,
+							Collectors.mapping(Allocation::getResourceId, Collectors.toSet())));
+		Map<UUID, Balance> money = views.balances(found);
 		List<LiveOffer> live = liveOffers(businessId, branchSpaces, from, to);
 		List<SpaceColumn> columns = new ArrayList<>();
 		for (SpaceView space : branchSpaces) {
@@ -137,7 +139,7 @@ public class CalendarService {
 				.toList();
 			List<CalendarBooking> bookings = found.stream()
 				.filter(r -> r.getSpaceId().equals(space.id()))
-				.map(r -> booking(r, zone, people.get(r.getCustomerId())))
+				.map(r -> booking(r, zone, people.get(r.getCustomerId()), money.get(r.getId())))
 				.toList();
 			Set<UUID> sections = new HashSet<>(space.resourceIds());
 			List<CalendarBlock> closed = closures.stream()
@@ -175,6 +177,14 @@ public class CalendarService {
 			.values()
 			.stream()
 			.collect(Collectors.toMap(SpaceView::id, SpaceView::name));
+		Map<UUID, Balance> money = views.balances(found);
+		Map<UUID, Integer> graceMin = quotes
+			.findAllById(found.stream()
+				.filter(r -> r.getState() == Reservation.State.CONFIRMED)
+				.map(Reservation::getQuoteId)
+				.collect(Collectors.toSet()))
+			.stream()
+			.collect(Collectors.toMap(Quote::getId, q -> q.termInt("graceMin")));
 		List<DeskItem> arrivals = new ArrayList<>();
 		List<DeskItem> onCourt = new ArrayList<>();
 		List<DeskItem> toClose = new ArrayList<>();
@@ -182,11 +192,11 @@ public class CalendarService {
 		List<DeskItem> reviews = new ArrayList<>();
 		List<DeskItem> holds = new ArrayList<>();
 		for (Reservation r : found) {
-			DeskItem item = new DeskItem(booking(r, zone, people.get(r.getCustomerId())), r.getSpaceId(),
+			DeskItem item = new DeskItem(booking(r, zone, people.get(r.getCustomerId()), money.get(r.getId())), r.getSpaceId(),
 					spaceNames.get(r.getSpaceId()));
 			switch (r.getState()) {
 				case CONFIRMED -> {
-					int grace = quotes.findById(r.getQuoteId()).orElseThrow().termInt("graceMin");
+					int grace = graceMin.get(r.getQuoteId());
 					if (!now.isBefore(r.getStartsAt().plus(grace, ChronoUnit.MINUTES))) {
 						noShows.add(item);
 					}
@@ -235,8 +245,7 @@ public class CalendarService {
 	private record LiveOffer(WaitlistOffer offer, WaitlistEntry entry, Set<UUID> resources, String guestName) {
 	}
 
-	private CalendarBooking booking(Reservation r, ZoneId zone, CustomerView guest) {
-		Balance b = views.balance(r);
+	private CalendarBooking booking(Reservation r, ZoneId zone, CustomerView guest, Balance b) {
 		ZonedDateTime start = r.getStartsAt().atZone(zone);
 		ZonedDateTime end = r.getEndsAt().atZone(zone);
 		return new CalendarBooking(r.getId(), r.getReference(), r.getState().value(), r.getSource().value(),

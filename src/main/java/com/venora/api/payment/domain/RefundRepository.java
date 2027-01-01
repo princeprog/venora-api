@@ -20,6 +20,11 @@ public interface RefundRepository extends JpaRepository<Refund, UUID> {
 	@Query("select coalesce(sum(r.amount), 0) from Refund r where r.reservationId = :reservationId and r.state = :state")
 	long sumByReservationAndState(UUID reservationId, Refund.State state);
 
+	@Query("""
+			select r.reservationId as reservationId, sum(r.amount) as amount from Refund r
+			where r.reservationId in :reservationIds and r.state = :state group by r.reservationId""")
+	List<ReservationSum> sumByReservationsAndState(Collection<UUID> reservationIds, Refund.State state);
+
 	@Query("select coalesce(sum(r.amount), 0) from Refund r where r.paymentId = :paymentId and r.state in :states")
 	long sumByPaymentAndStates(UUID paymentId, Collection<Refund.State> states);
 

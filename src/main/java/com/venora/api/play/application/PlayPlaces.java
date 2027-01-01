@@ -5,11 +5,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
 
@@ -46,23 +46,35 @@ class PlayPlaces {
 		return of(List.of(game)).get(game.getId());
 	}
 
-	/** Places keyed by game id, in the order given. Games whose booking is gone are left out. */
+	/**
+	 * Places keyed by game id, in the order given. Games whose booking, venue, branch or space is gone are left out.
+	 * Bookings, venues, branches and spaces are each read in one query, however many games there are.
+	 */
 	Map<UUID, Place> of(Collection<Game> games) {
+		if (games.isEmpty()) {
+			return Map.of();
+		}
 		Map<UUID, BookingRef> refs = lifecycle.refs(games.stream().map(Game::getReservationId).toList());
-		Map<UUID, BusinessService.BusinessView> businessById = new HashMap<>();
-		Map<UUID, BranchService.BranchView> branchById = new HashMap<>();
-		Map<UUID, String> spaceNames = new HashMap<>();
+		Map<UUID, BusinessService.BusinessView> businessById = businesses
+			.getAll(refs.values().stream().map(BookingRef::businessId).collect(Collectors.toSet()));
+		Map<UUID, BranchService.BranchView> branchById = branches
+			.byIds(refs.values().stream().map(BookingRef::branchId).collect(Collectors.toSet()));
+		Map<UUID, SpaceService.SpaceView> spaceById = spaces
+			.findAll(refs.values().stream().map(BookingRef::spaceId).collect(Collectors.toSet()));
 		Map<UUID, Place> out = new LinkedHashMap<>();
 		for (Game g : games) {
 			BookingRef ref = refs.get(g.getReservationId());
 			if (ref == null) {
 				continue;
 			}
-			var business = businessById.computeIfAbsent(ref.businessId(), businesses::get);
-			var branch = branchById.computeIfAbsent(ref.branchId(), id -> branches.get(ref.businessId(), id));
-			String space = spaceNames.computeIfAbsent(ref.spaceId(), id -> spaces.find(id).name());
+			var business = businessById.get(ref.businessId());
+			var branch = branchById.get(ref.branchId());
+			var space = spaceById.get(ref.spaceId());
+			if (business == null || branch == null || space == null) {
+				continue;
+			}
 			out.put(g.getId(), new Place(ref, business.name(), business.slug(), business.paymentInstructions(),
-					branch.name(), branch.address(), branch.timeZone(), space));
+					branch.name(), branch.address(), branch.timeZone(), space.name()));
 		}
 		return out;
 	}

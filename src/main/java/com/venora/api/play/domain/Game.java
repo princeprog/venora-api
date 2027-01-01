@@ -96,14 +96,25 @@ public class Game extends BaseEntity {
 
 	private String stateReason;
 
+	/** The booking's start, kept here so discovery can list games still ahead from an index. */
+	@Column(nullable = false)
+	private Instant startsAt;
+
 	protected Game() {
 	}
 
-	public Game(UUID businessId, UUID reservationId, UUID organizerId, SplitShare.Recipient recipient) {
+	public Game(UUID businessId, UUID reservationId, UUID organizerId, SplitShare.Recipient recipient,
+			Instant startsAt) {
 		this.businessId = businessId;
 		this.reservationId = reservationId;
 		this.organizerId = organizerId;
 		this.recipient = recipient;
+		this.startsAt = startsAt;
+	}
+
+	/** The venue moved the booking. */
+	public void bookingStartsAt(Instant startsAt) {
+		this.startsAt = startsAt;
 	}
 
 	public void describe(String sport, String level, int limit, Joining joining, String terms, String attendance,
@@ -209,6 +220,10 @@ public class Game extends BaseEntity {
 
 	public Instant getPublishedAt() {
 		return publishedAt;
+	}
+
+	public Instant getStartsAt() {
+		return startsAt;
 	}
 
 	public String getStateReason() {

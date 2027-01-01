@@ -7,11 +7,15 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -194,7 +198,10 @@ public class ChangeRequestService {
 
 	/** Before the change cutoff (the cancellation notice of the saved terms), staff may approve it themselves. */
 	private boolean withinPolicy(Reservation r) {
-		Quote quote = quoteRows.findById(r.getQuoteId()).orElseThrow();
+		return withinPolicy(r, quoteRows.findById(r.getQuoteId()).orElseThrow());
+	}
+
+	private boolean withinPolicy(Reservation r, Quote quote) {
 		return clock.instant().isBefore(r.getStartsAt().minus(quote.termInt("cancelMin"), ChronoUnit.MINUTES));
 	}
 
@@ -203,10 +210,12 @@ public class ChangeRequestService {
 	@Transactional(readOnly = true)
 	public List<ChangeRequestView> list(UUID businessId, UUID branchId) {
 		access.requireRead(businessId, Permissions.CALENDAR_VIEW, branchId);
-		return changes.findProposed(businessId, branchId).stream().map(c -> {
-			Reservation r = reservations.findById(c.getReservationId()).orElseThrow();
-			return view(c, r, spaces.loadAsStaff(r.getSpaceId()).zone());
-		}).toList();
+		List<ReservationChange> proposed = changes.findProposed(businessId, branchId);
+		Map<UUID, Reservation> bookings = reservations
+			.findAllById(proposed.stream().map(ReservationChange::getReservationId).collect(Collectors.toSet()))
+			.stream()
+			.collect(Collectors.toMap(Reservation::getId, r -> r));
+		return views(businessId, proposed, bookings);
 	}
 
 	/**
@@ -259,16 +268,44 @@ public class ChangeRequestService {
 	}
 
 	private ChangeRequestView view(ReservationChange c, Reservation r, ZoneId zone) {
-		Quote q = quoteRows.findById(c.getProposedQuoteId()).orElseThrow();
-		CustomerView guest = customers.get(r.getBusinessId(), r.getCustomerId());
-		var from = r.getStartsAt().atZone(zone);
-		var to = q.getStartsAt().atZone(zone);
-		return new ChangeRequestView(c.getId(), c.getState(), r.getId(), r.getReference(), r.getBranchId(),
-				guest.name(), r.getSpaceId(), spaces.loadAsStaff(r.getSpaceId()).space().name(), from.toLocalDate(),
-				from.toLocalTime(), QuoteService.endTime(from, r.getEndsAt().atZone(zone)), q.getSpaceId(),
-				spaces.loadAsStaff(q.getSpaceId()).space().name(), to.toLocalDate(), to.toLocalTime(),
-				QuoteService.endTime(to, q.getEndsAt().atZone(zone)), c.getDifference(), c.getReason(),
-				c.getConsentAt(), withinPolicy(r), c.getDecisionNote(), c.getDecidedAt());
+		return views(r.getBusinessId(), List.of(c), Map.of(r.getId(), r)).getFirst();
+	}
+
+	/**
+	 * Views of several requests. Quotes and guests are read in one query each and each space once, so the staff
+	 * list costs the same however many requests wait. Both spaces are in the booking's branch, so they share its zone.
+	 */
+	private List<ChangeRequestView> views(UUID businessId, List<ReservationChange> list,
+			Map<UUID, Reservation> bookings) {
+		if (list.isEmpty()) {
+			return List.of();
+		}
+		Set<UUID> quoteIds = new HashSet<>();
+		list.forEach(c -> quoteIds.add(c.getProposedQuoteId()));
+		bookings.values().forEach(r -> quoteIds.add(r.getQuoteId()));
+		Map<UUID, Quote> quotes = quoteRows.findAllById(quoteIds)
+			.stream()
+			.collect(Collectors.toMap(Quote::getId, q -> q));
+		Map<UUID, CustomerView> guests = customers.byIds(businessId,
+				bookings.values().stream().map(Reservation::getCustomerId).collect(Collectors.toSet()));
+		Map<UUID, Ctx> places = new HashMap<>();
+		return list.stream().map(c -> {
+			Reservation r = bookings.get(c.getReservationId());
+			Quote q = quotes.get(c.getProposedQuoteId());
+			Ctx here = places.computeIfAbsent(r.getSpaceId(), spaces::loadAsStaff);
+			Ctx there = places.computeIfAbsent(q.getSpaceId(), spaces::loadAsStaff);
+			ZoneId zone = here.zone();
+			var from = r.getStartsAt().atZone(zone);
+			var to = q.getStartsAt().atZone(zone);
+			CustomerView guest = guests.get(r.getCustomerId());
+			return new ChangeRequestView(c.getId(), c.getState(), r.getId(), r.getReference(), r.getBranchId(),
+					guest == null ? null : guest.name(), r.getSpaceId(), here.space().name(), from.toLocalDate(),
+					from.toLocalTime(), QuoteService.endTime(from, r.getEndsAt().atZone(zone)), q.getSpaceId(),
+					there.space().name(), to.toLocalDate(), to.toLocalTime(),
+					QuoteService.endTime(to, q.getEndsAt().atZone(zone)), c.getDifference(), c.getReason(),
+					c.getConsentAt(), withinPolicy(r, quotes.get(r.getQuoteId())), c.getDecisionNote(),
+					c.getDecidedAt());
+		}).toList();
 	}
 
 	private <T> T overlapSafe(Supplier<T> work, Supplier<ApiException> onOverlap) {

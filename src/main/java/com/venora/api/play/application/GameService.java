@@ -4,11 +4,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -16,6 +18,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +55,9 @@ public class GameService {
 	private static final Set<String> CREATABLE = Set.of("held", "under_review", "confirmed");
 
 	private static final int MAX_LISTED = 100;
+
+	/** No end to the discovery range when no day is asked for. */
+	private static final Instant FOREVER = Instant.parse("9999-01-01T00:00:00Z");
 
 	private final GameRepository games;
 
@@ -130,7 +136,7 @@ public class GameService {
 		if (recipient == null) {
 			throw ApiException.invalidField("recipient", "Choose who collects the shares: venue or organizer.");
 		}
-		Game game = new Game(ref.businessId(), ref.id(), me.getId(), recipient);
+		Game game = new Game(ref.businessId(), ref.id(), me.getId(), recipient, ref.startsAt());
 		describe(game, in, ref, 0);
 		games.saveAndFlush(game);
 		if ("confirmed".equals(ref.state())) {
@@ -210,10 +216,17 @@ public class GameService {
 
 	// ----- The venue changed the booking (from the outbox, must not throw)
 
-	/** The venue moved the booking: sign-ups pause until the organizer confirms the new time works. */
+	/**
+	 * The venue moved the booking: the game follows its new start, and sign-ups pause until the organizer confirms
+	 * the new time works.
+	 */
 	void bookingMoved(UUID reservationId) {
 		games.findLive(reservationId).ifPresent(found -> {
 			Game game = games.lockById(found.getId()).orElseThrow();
+			BookingRef moved = lifecycle.refs(List.of(reservationId)).get(reservationId);
+			if (moved != null) {
+				game.bookingStartsAt(moved.startsAt());
+			}
 			if (game.getState() != Game.State.OPEN) {
 				return;
 			}
@@ -247,17 +260,30 @@ public class GameService {
 	@Transactional(readOnly = true)
 	public List<GameCard> discover(String sport, LocalDate date) {
 		Instant now = clock.instant();
-		List<Game> open = games.findByStateOrderByPublishedAtDesc(Game.State.OPEN);
+		Instant from = now;
+		Instant to = FOREVER;
+		if (date != null) {
+			// Every time zone's calendar day falls in this range; the day at the venue is checked below.
+			from = latest(now, date.atStartOfDay(ZoneOffset.MAX).toInstant());
+			to = date.plusDays(1).atStartOfDay(ZoneOffset.MIN).toInstant();
+			if (!to.isAfter(from)) {
+				return List.of();
+			}
+		}
+		String key = sport == null ? "" : sport.strip().toLowerCase(Locale.ROOT);
+		List<Game> open = games.findOpen(from, to, key, Limit.of(date == null ? MAX_LISTED : MAX_LISTED * 2));
 		Map<UUID, PlayPlaces.Place> where = places.of(open);
 		List<Game> listed = open.stream()
 			.filter(g -> where.containsKey(g.getId()))
 			.filter(g -> where.get(g.getId()).startsAt().isAfter(now))
-			.filter(g -> sport == null || sport.isBlank() || g.getSport().equalsIgnoreCase(sport.strip()))
 			.filter(g -> date == null || where.get(g.getId()).date().equals(date))
-			.sorted(Comparator.comparing(g -> where.get(g.getId()).startsAt()))
 			.limit(MAX_LISTED)
 			.toList();
 		return cards(listed, where, Map.of());
+	}
+
+	private static Instant latest(Instant a, Instant b) {
+		return a.isAfter(b) ? a : b;
 	}
 
 	/** The games the signed-in person organizes or has asked to play in, soonest first. */
