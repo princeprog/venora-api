@@ -49,6 +49,7 @@ import com.venora.api.shared.security.CurrentUser;
 import com.venora.api.shared.security.Tokens;
 import com.venora.api.venue.application.ExtraService;
 import com.venora.api.venue.application.ExtraService.ExtraView;
+import com.venora.api.venue.application.StockService;
 
 /**
  * Turns a quote into a hold. In one transaction: lock the resources in a stable order, release lapsed holds on them,
@@ -101,6 +102,8 @@ public class HoldService {
 
 	private final VenoraProperties properties;
 
+	private final StockService stock;
+
 	private final TransactionTemplate tx;
 
 	private final Clock clock;
@@ -111,7 +114,8 @@ public class HoldService {
 			ContactCheckService checks, CustomerService customers, ExtraService extras,
 			SubscriptionService subscriptions, BusinessAccess access, HoldExpiry expiry, References references,
 			AdvisoryLocks locks, RequestKeys requestKeys, BookingNotices notices, VenoraProperties properties,
-			PlatformTransactionManager transactions, Clock clock) {
+			StockService stock, PlatformTransactionManager transactions, Clock clock) {
+		this.stock = stock;
 		this.quotes = quotes;
 		this.quoteLines = quoteLines;
 		this.reservations = reservations;
@@ -193,7 +197,8 @@ public class HoldService {
 		availability.requireOpen(ctx, quote.getStartsAt(), quote.getEndsAt());
 		Instant blockedUntil = quote.getEndsAt().plus(quote.termInt("bufferMin"), ChronoUnit.MINUTES);
 		List<QuoteLine> lines = quoteLines.findByQuoteIdOrderBySortOrder(quote.getId());
-		List<UUID> resources = resourcesFor(ctx, lines);
+		Map<UUID, ExtraView> chosen = chosenExtras(ctx, lines);
+		List<UUID> resources = resourcesFor(ctx, chosen);
 		if (resources.isEmpty()) {
 			throw ApiException.conflict("space_not_bookable", "This space has no court section to reserve.");
 		}
@@ -213,7 +218,16 @@ public class HoldService {
 		}
 		Reservation reservation = reservations.save(new Reservation(quote, customer.id(), cmd.createdBy(),
 				references.next(), cmd.source(), now, holdUntil, cmd.staffNote()));
-		items.saveAll(lines.stream().map(l -> ReservationItem.from(l, reservation.getId())).toList());
+		// Flushed now: stock movements are written with SQL and point at these rows.
+		List<ReservationItem> saved = items.saveAllAndFlush(
+				lines.stream().map(l -> ReservationItem.from(l, reservation.getId())).toList());
+		for (ReservationItem item : saved) {
+			ExtraView extra = item.getServiceId() == null ? null : chosen.get(item.getServiceId());
+			if (extra != null && "consumable".equals(extra.kind())) {
+				stock.take(ctx.businessId(), extra.id(), item.getQuantity().intValueExact(), reservation.getId(),
+						item.getId());
+			}
+		}
 		List<Allocation> claimed = new ArrayList<>();
 		for (UUID resource : resources) {
 			claimed.add(Allocation.forReservation(reservation, resource, quote.getStartsAt(), blockedUntil));
@@ -229,14 +243,17 @@ public class HoldService {
 		return new Claimed(reservation, token, ctx);
 	}
 
-	private List<UUID> resourcesFor(Ctx ctx, List<QuoteLine> lines) {
-		TreeSet<UUID> ids = new TreeSet<>(ctx.space().resourceIds());
+	private Map<UUID, ExtraView> chosenExtras(Ctx ctx, List<QuoteLine> lines) {
 		List<UUID> serviceIds = lines.stream().map(QuoteLine::getServiceId).filter(java.util.Objects::nonNull).toList();
-		if (!serviceIds.isEmpty()) {
-			for (ExtraView extra : extras.findAll(ctx.businessId(), serviceIds).values()) {
-				if (!"consumable".equals(extra.kind())) {
-					ids.addAll(extra.resourceIds());
-				}
+		return serviceIds.isEmpty() ? Map.of() : extras.findAll(ctx.businessId(), serviceIds);
+	}
+
+	/** The space's sections plus equipment and staff of reusable extras; consumables draw down stock instead. */
+	private static List<UUID> resourcesFor(Ctx ctx, Map<UUID, ExtraView> chosen) {
+		TreeSet<UUID> ids = new TreeSet<>(ctx.space().resourceIds());
+		for (ExtraView extra : chosen.values()) {
+			if (!"consumable".equals(extra.kind())) {
+				ids.addAll(extra.resourceIds());
 			}
 		}
 		return List.copyOf(ids);
@@ -247,7 +264,7 @@ public class HoldService {
 		return r.getState() == Reservation.State.HELD ? base + "/checkout/" + token : base + "/booking/" + token;
 	}
 
-	private HoldResult result(Claimed c) {
+	HoldResult result(Claimed c) {
 		Reservation r = c.reservation();
 		boolean pay = r.getState() == Reservation.State.HELD;
 		var start = r.getStartsAt().atZone(c.ctx().zone());

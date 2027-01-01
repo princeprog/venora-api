@@ -11,6 +11,9 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import com.venora.api.reporting.application.DetailedReports.CancellationRow;
+import com.venora.api.reporting.application.DetailedReports.RefundRow;
+import com.venora.api.reporting.application.DetailedReports.SourceRow;
 import com.venora.api.reporting.application.ReportService.BalanceRow;
 import com.venora.api.reporting.application.ReportService.CollectionRow;
 import com.venora.api.reporting.application.ReportService.RefundOwedRow;
@@ -29,8 +32,11 @@ public class ReportExport {
 
 	private final ReportService reports;
 
-	ReportExport(ReportService reports) {
+	private final DetailedReports detailed;
+
+	ReportExport(ReportService reports, DetailedReports detailed) {
 		this.reports = reports;
+		this.detailed = detailed;
 	}
 
 	public CsvFile export(UUID businessId, String report, UUID branchId, LocalDate from, LocalDate to) {
@@ -81,6 +87,40 @@ public class ReportExport {
 							percent(r.usedBp())));
 				}
 				name = "utilization-" + from + "-to-" + to;
+			}
+			case "cancellations" -> {
+				rows.add(List.of("Reference", "Branch", "Space", "Channel", "State", "Starts", "Ends", "Canceled",
+						"Canceled by", "Reason", "Notice hours", "Minutes", "Value (PHP)", "Fees kept (PHP)",
+						"Refunded (PHP)", "Recovered minutes", "Recovered by"));
+				for (CancellationRow r : detailed.cancellations(businessId, branchId, from, to).rows()) {
+					rows.add(java.util.Arrays.asList(r.reference(), r.branchName(), r.spaceName(), r.source(),
+							r.state(), local(r.startsAt(), r.timeZone()), local(r.endsAt(), r.timeZone()),
+							r.canceledAt() == null ? null : local(r.canceledAt(), r.timeZone()), r.canceledBy(),
+							r.reason(), r.noticeHours(), r.minutes(), peso(r.value()), peso(r.feesKept()),
+							peso(r.refunded()), r.recoveredMinutes(), String.join(" ", r.recoveredBy())));
+				}
+				name = "cancellations-" + from + "-to-" + to;
+			}
+			case "sources" -> {
+				rows.add(List.of("Date", "Branch", "Channel", "Booked", "Booked hours", "Value (PHP)",
+						"Canceled or no-show", "Expired holds"));
+				for (SourceRow r : detailed.sources(businessId, branchId, from, to).rows()) {
+					rows.add(List.of(r.date(), r.branchName(), r.source(), r.booked(), hours(r.minutes()),
+							peso(r.value()), r.lost(), r.expired()));
+				}
+				name = "sources-" + from + "-to-" + to;
+			}
+			case "refunds" -> {
+				rows.add(List.of("Requested", "Reference", "Branch", "Method", "Amount (PHP)", "State", "Reason",
+						"Decision note", "Decided", "Processed", "Hours to complete"));
+				for (RefundRow r : detailed.refunds(businessId, branchId, from, to).rows()) {
+					rows.add(java.util.Arrays.asList(local(r.requestedAt(), r.timeZone()), r.reference(),
+							r.branchName(), r.method(), peso(r.amount()), r.state(), r.reason(), r.decisionNote(),
+							r.decidedAt() == null ? null : local(r.decidedAt(), r.timeZone()),
+							r.processedAt() == null ? null : local(r.processedAt(), r.timeZone()),
+							r.hoursToComplete()));
+				}
+				name = "refunds-" + from + "-to-" + to;
 			}
 			default -> throw ApiException.notFound("Report");
 		}

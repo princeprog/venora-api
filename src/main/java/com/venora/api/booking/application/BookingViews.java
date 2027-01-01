@@ -54,7 +54,7 @@ public class BookingViews {
 				new CustomerSummary(customer.id(), customer.name(), customer.email(), customer.phone(),
 						customer.verifiedAt() != null),
 				r.getTotal(), r.getDeposit(), b.paid(), b.balance(), r.getHoldUntil(), r.getReviewDue(),
-				r.getStaffNote(), withItems ? items(r) : List.of(), r.getCreatedAt());
+				r.getStaffNote(), withItems ? items(r) : List.of(), r.getCreatedAt(), r.getSeriesId());
 	}
 
 	public record ItemView(String kind, String description, java.math.BigDecimal quantity, long unitPrice,
@@ -69,16 +69,25 @@ public class BookingViews {
 			String branchName, UUID spaceId, String spaceName, LocalDate date, LocalTime start, LocalTime end,
 			Instant startsAt, Instant endsAt, CustomerSummary customer, long total, long deposit, long paid,
 			long balance, Instant holdUntil, Instant reviewDue, String staffNote, List<ItemView> items,
-			Instant createdAt) {
+			Instant createdAt, UUID seriesId) {
 	}
 
-	/** What the guest sees through the private link: their own booking, the venue and how to pay. */
+	/**
+	 * What the guest sees through the private link: their own booking, the venue and how to pay. {@code laterInSeries}
+	 * counts the later dates of a repeat booking that canceling "this and later dates" would also cancel.
+	 * {@code checkInCode} is the text of the QR code shown at the desk, once the booking is confirmed.
+	 */
 	public record GuestBookingView(String reference, String state, String businessName, String slug,
 			String branchName, String branchAddress, String timeZone, String spaceName, LocalDate date,
 			LocalTime start, LocalTime end, Instant startsAt, Instant endsAt, String guestName, List<ItemView> items,
 			long total, long deposit, long paid, long amountDueNow, long balance, Instant holdUntil,
 			Instant reviewDue, Map<String, Object> paymentInstructions, int cancelMin, Map<String, Object> terms,
-			String nextAction) {
+			String nextAction, boolean repeat, int laterInSeries, String checkInCode, PendingChange pendingChange) {
+	}
+
+	/** A move the guest asked for and staff have not decided yet. {@code difference} in centavos. */
+	public record PendingChange(String spaceName, LocalDate date, LocalTime start, LocalTime end, long difference,
+			Instant requestedAt) {
 	}
 
 }

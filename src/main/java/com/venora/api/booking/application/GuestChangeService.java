@@ -3,6 +3,8 @@ package com.venora.api.booking.application;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -51,11 +53,14 @@ public class GuestChangeService {
 
 	private final VenoraProperties properties;
 
+	private final ReservationQueries queries;
+
 	private final Clock clock;
 
 	GuestChangeService(ReservationRepository reservations, BookingLinkRepository links, ContactCheckService checks,
 			FrontDeskService desk, CustomerService customers, BusinessService businesses, PublicVenueService venues,
-			RateLimiter limiter, VenoraProperties properties, Clock clock) {
+			RateLimiter limiter, VenoraProperties properties, ReservationQueries queries, Clock clock) {
+		this.queries = queries;
 		this.reservations = reservations;
 		this.links = links;
 		this.checks = checks;
@@ -82,7 +87,7 @@ public class GuestChangeService {
 
 	/** Cancels after the code was verified. Inside the cutoff the deposit is kept as a fee. */
 	@Transactional
-	public CancelByGuest cancel(String token, UUID checkId, String reason) {
+	public CancelByGuest cancel(String token, UUID checkId, String reason, boolean andLaterDates) {
 		Reservation r = reservations.lockById(byLink(token).getId()).orElseThrow();
 		ContactCheck check = checks.requireUsable(checkId, r.getBusinessId(), ContactCheck.Purpose.CHANGE);
 		if (!r.getCustomerId().equals(check.getCustomerId())) {
@@ -90,8 +95,19 @@ public class GuestChangeService {
 		}
 		check.use(clock.instant());
 		String text = reason == null || reason.isBlank() ? "Canceled by the guest" : reason.strip();
+		List<Reservation> later = andLaterDates ? queries.laterInSeries(r) : List.of();
 		FrontDeskService.Outcome out = desk.cancel(r, text, false, null, "guest");
-		return new CancelByGuest(r.getReference(), r.getState().value(), out.fee(), out.refundDue());
+		long fee = out.fee();
+		long refundDue = out.refundDue();
+		List<String> alsoCanceled = new ArrayList<>();
+		for (Reservation next : later) {
+			FrontDeskService.Outcome o = desk.cancel(reservations.lockById(next.getId()).orElseThrow(), text, false,
+					null, "guest");
+			fee += o.fee();
+			refundDue += o.refundDue();
+			alsoCanceled.add(next.getReference());
+		}
+		return new CancelByGuest(r.getReference(), r.getState().value(), fee, refundDue, alsoCanceled);
 	}
 
 	/**
@@ -144,14 +160,15 @@ public class GuestChangeService {
 		return destination.equals(guest.email()) || destination.equals(guest.phone());
 	}
 
-	private Reservation byLink(String token) {
+	Reservation byLink(String token) {
 		BookingLink link = links.findByTokenDigest(Tokens.digest(token == null ? "" : token))
 			.filter(l -> l.isUsable(clock.instant()))
 			.orElseThrow(() -> ApiException.notFound("Booking"));
 		return reservations.findById(link.getReservationId()).orElseThrow();
 	}
 
-	public record CancelByGuest(String reference, String state, long fee, long refundDue) {
+	/** {@code fee} and {@code refundDue} add up every booking canceled, including {@code alsoCanceled}. */
+	public record CancelByGuest(String reference, String state, long fee, long refundDue, List<String> alsoCanceled) {
 	}
 
 	public record RecoveredLink(String reference, String linkToken, String bookingUrl) {

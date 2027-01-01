@@ -162,7 +162,7 @@ public class ExtraService {
 		return list.stream()
 			.map(e -> new ExtraView(e.getId(), e.getBranchId(), e.getName(), e.getKind().name().toLowerCase(),
 					e.getPrice(), e.getUnitsRequired(), e.isDepositEligible(), e.isActive(),
-					linked.getOrDefault(e.getId(), List.of())))
+					linked.getOrDefault(e.getId(), List.of()), e.getStockOnHand()))
 			.toList();
 	}
 
@@ -171,8 +171,9 @@ public class ExtraService {
 			List<UUID> resourceIds) {
 	}
 
+	/** {@code stockOnHand} is null unless the venue counts this consumable's stock. */
 	public record ExtraView(UUID id, UUID branchId, String name, String kind, long price, int unitsRequired,
-			boolean depositEligible, boolean active, List<UUID> resourceIds) {
+			boolean depositEligible, boolean active, List<UUID> resourceIds, Integer stockOnHand) {
 	}
 
 }

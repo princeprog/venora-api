@@ -30,11 +30,12 @@ class SecurityConfig {
 	static final String[] PUBLIC_GET = { "/api/v1/venues/**", "/api/v1/spaces/*/availability", "/api/v1/auth/**",
 			"/api/v1/invitations/preview", "/api/v1/checkout/**", "/api/v1/booking-links/**", "/api/v1/files/public/**",
 			"/api/v1/play/games", "/api/v1/play/games/*", "/api/v1/shares/**", "/api/v1/plans",
-			"/api/v1/space-images/*", "/api/v1/quotes/*" };
+			"/api/v1/space-images/*", "/api/v1/quotes/*", "/api/v1/waitlist-entries/*", "/api/v1/waitlist-offers/*" };
 
 	static final String[] PUBLIC_POST = { "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/password-resets/*",
 			"/api/v1/demo-requests", "/api/v1/quotes", "/api/v1/holds", "/api/v1/checkout/**", "/api/v1/booking-links/**",
-			"/api/v1/waitlist-entries", "/api/v1/waitlist-offers/**", "/api/v1/shares/**",
+			"/api/v1/waitlist-entries", "/api/v1/waitlist-entries/*/leave", "/api/v1/waitlist-offers/**",
+			"/api/v1/series", "/api/v1/series/preview", "/api/v1/shares/**",
 			"/api/v1/contact-checks", "/api/v1/contact-checks/*/verify" };
 
 	/** The XSRF-TOKEN cookie, readable by the web app's scripts. Sign-in and sign-out replace it. */

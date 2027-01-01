@@ -52,6 +52,22 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
 
 	List<Reservation> findByIdIn(Collection<UUID> ids);
 
+	List<Reservation> findBySeriesIdOrderByStartsAt(UUID seriesId);
+
+	/**
+	 * Confirmed bookings that start within the window and were made before it opened, still without a reminder.
+	 * Locked and skipped if another worker has them.
+	 */
+	@Query(value = """
+			select * from booking.reservations
+			where state = 'confirmed' and reminded_at is null and starts_at > :now and starts_at <= :until
+			  and checked_terms_at <= starts_at - make_interval(hours => :aheadHours)
+			order by starts_at
+			limit 100
+			for update skip locked
+			""", nativeQuery = true)
+	List<Reservation> lockDueReminders(Instant now, Instant until, int aheadHours);
+
 	Optional<Reservation> findByReference(String reference);
 
 	Optional<Reservation> findByBusinessIdAndReference(UUID businessId, String reference);

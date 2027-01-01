@@ -77,10 +77,19 @@ public class QuoteService {
 
 	@Transactional
 	QuoteView create(Ctx ctx, QuoteInput in) {
+		return create(ctx, in, null);
+	}
+
+	/** {@code moving} is a booking whose own time does not count as taken (a guest asking to shift it). */
+	@Transactional
+	QuoteView create(Ctx ctx, QuoteInput in, UUID moving) {
 		subscriptions.requireNewWorkAllowed(ctx.businessId());
 		PolicyView policy = availability.policyFor(ctx, in.date());
 		Window w = availability.window(ctx, policy, in.date(), in.start(), in.durationMin());
-		if (!availability.isFree(ctx.space().resourceIds(), w.startsAt(), w.blockedUntil())) {
+		boolean free = moving == null
+				? availability.isFree(ctx.space().resourceIds(), w.startsAt(), w.blockedUntil())
+				: availability.isFreeExcept(ctx.space().resourceIds(), w.startsAt(), w.blockedUntil(), moving);
+		if (!free) {
 			throw availability.slotTaken(ctx, in.date(), w.fromMinute(), in.durationMin());
 		}
 		ZoneId zone = ctx.zone();
@@ -129,6 +138,12 @@ public class QuoteService {
 			}
 			if (choice.quantity() < 1 || choice.quantity() > 50) {
 				throw ApiException.invalidField("extras", "Choose 1 to 50 of each extra.");
+			}
+			if (extra.stockOnHand() != null && extra.stockOnHand() < choice.quantity()) {
+				throw new ApiException(org.springframework.http.HttpStatus.CONFLICT, "out_of_stock",
+						extra.stockOnHand() == 0 ? extra.name() + " is sold out."
+								: "Only " + extra.stockOnHand() + " of " + extra.name() + " left.",
+						Map.of("name", extra.name(), "onHand", extra.stockOnHand()));
 			}
 			result.add(new Draft(QuoteLine.Kind.EXTRA, null, extra.id(), extra.name(),
 					BigDecimal.valueOf(choice.quantity()), extra.price(), extra.price() * choice.quantity(),

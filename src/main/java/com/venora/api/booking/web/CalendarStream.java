@@ -27,7 +27,8 @@ class CalendarStream implements OutboxHandler {
 
 	static final Duration TIMEOUT = Duration.ofMinutes(30);
 
-	private static final Set<String> PREFIXES = Set.of("booking.", "payment.", "block.", "review.", "refund.");
+	private static final Set<String> PREFIXES = Set.of("booking.", "payment.", "block.", "review.", "refund.",
+			"waitlist.");
 
 	private final Map<UUID, Set<Subscriber>> subscribers = new ConcurrentHashMap<>();
 
@@ -62,7 +63,7 @@ class CalendarStream implements OutboxHandler {
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("topic", message.topic());
 		data.put("eventId", message.id().toString());
-		for (String key : new String[] { "reservationId", "blockId", "reference", "state", "spaceId" }) {
+		for (String key : new String[] { "reservationId", "blockId", "entryId", "reference", "state", "spaceId" }) {
 			Object value = message.payload().get(key);
 			if (value != null) {
 				data.put(key, value);

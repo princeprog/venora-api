@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import com.venora.api.booking.application.ReservationBalances.Balance;
 import com.venora.api.booking.domain.Reservation;
+import com.venora.api.booking.domain.WaitlistEntry;
 import com.venora.api.business.application.BranchService;
 import com.venora.api.business.application.BranchService.BranchView;
 import com.venora.api.business.application.BusinessService;
@@ -71,6 +72,29 @@ class BookingNotices {
 		p.put("phone", customer.phone());
 		p.putAll(extra);
 		outbox.add(r.getBusinessId(), topic, p);
+	}
+
+	/** Waiting-list events: the guest's messages and the live calendar. */
+	void announce(WaitlistEntry e, String topic, Map<String, Object> extra) {
+		BranchView branch = branches.get(e.getBusinessId(), e.getBranchId());
+		CustomerView customer = customers.get(e.getBusinessId(), e.getCustomerId());
+		Map<String, Object> p = new LinkedHashMap<>();
+		p.put("entryId", e.getId().toString());
+		p.put("branchId", e.getBranchId().toString());
+		p.put("spaceId", e.getSpaceId().toString());
+		p.put("state", e.getState().value());
+		p.put("businessName", businesses.get(e.getBusinessId()).name());
+		p.put("branchName", branch.name());
+		p.put("branchAddress", branch.address());
+		p.put("spaceName", spaces.find(e.getSpaceId()).name());
+		p.put("timeZone", branch.timeZone());
+		p.put("startsAt", e.getStartsAt().toString());
+		p.put("endsAt", e.getEndsAt().toString());
+		p.put("customerName", customer.name());
+		p.put("email", customer.email());
+		p.put("phone", customer.phone());
+		p.putAll(extra);
+		outbox.add(e.getBusinessId(), topic, p);
 	}
 
 }

@@ -35,7 +35,7 @@ import com.venora.api.venue.application.ScheduleService;
 @Service
 public class ReportService {
 
-	private static final int MAX_DAYS = 366;
+	static final int MAX_DAYS = 366;
 
 	private static final int MAX_UTILIZATION_DAYS = 92;
 
@@ -231,19 +231,19 @@ public class ReportService {
 			.list();
 		List<RefundOwedRow> owed = jdbc.sql("""
 				select f.id, f.reservation_id, r.reference, f.branch_id, br.name as branch_name, f.amount, f.state,
-				       f.reason, f.created_at
+				       f.reason, f.requested_at
 				from payment.refunds f
 				join booking.reservations r on r.id = f.reservation_id
 				join business.branches br on br.id = f.branch_id
 				where f.business_id = :business and f.state in ('pending', 'approved', 'failed')
 				""" + scope.clause("f.branch_id") + """
-				order by f.created_at
+				order by f.requested_at
 				""")
 			.params(scope.params(Map.of()))
 			.query((rs, i) -> new RefundOwedRow(rs.getObject("id", UUID.class),
 					rs.getObject("reservation_id", UUID.class), rs.getString("reference"),
 					rs.getObject("branch_id", UUID.class), rs.getString("branch_name"), rs.getLong("amount"),
-					rs.getString("state"), rs.getString("reason"), rs.getTimestamp("created_at").toInstant()))
+					rs.getString("state"), rs.getString("reason"), rs.getTimestamp("requested_at").toInstant()))
 			.list();
 		return new OutstandingReport(now, balances, balances.stream().mapToLong(BalanceRow::balance).sum(), owed,
 				owed.stream().mapToLong(RefundOwedRow::amount).sum());
@@ -383,7 +383,7 @@ public class ReportService {
 				new UtilizationTotals(sellable, booked, used, bp(booked, sellable), bp(used, sellable)));
 	}
 
-	private Scope scope(UUID businessId, UUID branchId) {
+	Scope scope(UUID businessId, UUID branchId) {
 		AccessContext ctx = branchId == null ? access.requireRead(businessId, Permissions.REPORTS_VIEW)
 				: access.requireRead(businessId, Permissions.REPORTS_VIEW, branchId);
 		if (branchId != null) {
@@ -392,7 +392,7 @@ public class ReportService {
 		return new Scope(businessId, ctx.branchFilter());
 	}
 
-	private static void range(LocalDate from, LocalDate to, int maxDays) {
+	static void range(LocalDate from, LocalDate to, int maxDays) {
 		if (from == null) {
 			throw ApiException.invalidField("from", "Choose the first day.");
 		}
@@ -404,12 +404,12 @@ public class ReportService {
 		}
 	}
 
-	private static int bp(long part, long whole) {
+	static int bp(long part, long whole) {
 		return whole == 0 ? 0 : (int) Math.round(part * 10_000.0 / whole);
 	}
 
 	/** Which branches a query may read; null means all of the business's branches. */
-	private record Scope(UUID businessId, Set<UUID> branches) {
+	record Scope(UUID businessId, Set<UUID> branches) {
 
 		boolean empty() {
 			return branches != null && branches.isEmpty();

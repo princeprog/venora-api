@@ -16,6 +16,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.venora.api.reporting.application.ActivityHistory;
+import com.venora.api.reporting.application.ActivityHistory.ActivityPage;
+import com.venora.api.reporting.application.ActivityHistory.ActivityQuery;
+import com.venora.api.reporting.application.DetailedReports;
+import com.venora.api.reporting.application.DetailedReports.CancellationsReport;
+import com.venora.api.reporting.application.DetailedReports.RefundsReport;
+import com.venora.api.reporting.application.DetailedReports.SourcesReport;
 import com.venora.api.reporting.application.ReportExport;
 import com.venora.api.reporting.application.ReportExport.CsvFile;
 import com.venora.api.reporting.application.ReportService;
@@ -26,48 +33,89 @@ import com.venora.api.reporting.application.ReportService.UtilizationReport;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 
-/** Reports need {@code reports.view}; a branch-assigned person sees only their branches. */
+/**
+ * Reports need {@code reports.view}; a branch-assigned person sees only their branches. Cancellations, sources and
+ * refunds are detailed reports for the Professional and Business plans.
+ */
 @Tag(name = "Reports")
 @RestController
-@RequestMapping("/api/v1/businesses/{businessId}/reports")
+@RequestMapping("/api/v1/businesses/{businessId}")
 class ReportController {
 
 	private final ReportService reports;
 
+	private final DetailedReports detailed;
+
 	private final ReportExport export;
 
-	ReportController(ReportService reports, ReportExport export) {
+	private final ActivityHistory activity;
+
+	ReportController(ReportService reports, DetailedReports detailed, ReportExport export, ActivityHistory activity) {
 		this.reports = reports;
+		this.detailed = detailed;
 		this.export = export;
+		this.activity = activity;
 	}
 
-	@GetMapping("/collections")
+	@GetMapping("/reports/collections")
 	CollectionsReport collections(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
 		return reports.collections(businessId, branchId, from, to);
 	}
 
-	@GetMapping("/rentals")
+	@GetMapping("/reports/rentals")
 	RentalsReport rentals(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
 		return reports.rentals(businessId, branchId, from, to);
 	}
 
-	@GetMapping("/outstanding")
+	@GetMapping("/reports/outstanding")
 	OutstandingReport outstanding(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId) {
 		return reports.outstanding(businessId, branchId);
 	}
 
-	@GetMapping("/utilization")
+	@GetMapping("/reports/utilization")
 	UtilizationReport utilization(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
 		return reports.utilization(businessId, branchId, from, to);
 	}
 
-	@GetMapping("/{report}/export")
+	@GetMapping("/reports/cancellations")
+	CancellationsReport cancellations(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+		return detailed.cancellations(businessId, branchId, from, to);
+	}
+
+	@GetMapping("/reports/sources")
+	SourcesReport sources(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+		return detailed.sources(businessId, branchId, from, to);
+	}
+
+	@GetMapping("/reports/refunds")
+	RefundsReport refunds(@PathVariable UUID businessId, @RequestParam(required = false) UUID branchId,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+		return detailed.refunds(businessId, branchId, from, to);
+	}
+
+	/**
+	 * Who changed what, newest first: recorded actions and booking state changes. Pass {@code nextCursor} back as
+	 * {@code cursor} for older entries.
+	 */
+	@GetMapping("/activity")
+	ActivityPage activity(@PathVariable UUID businessId, @RequestParam(required = false) String subjectKind,
+			@RequestParam(required = false) UUID subjectId, @RequestParam(required = false) UUID actorId,
+			@RequestParam(required = false) String cursor, @RequestParam(required = false) Integer limit) {
+		return activity.list(businessId, new ActivityQuery(subjectKind, subjectId, actorId, cursor, limit));
+	}
+
+	@GetMapping("/reports/{report}/export")
 	ResponseEntity<byte[]> export(@PathVariable UUID businessId, @PathVariable String report,
 			@RequestParam(required = false) UUID branchId,
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

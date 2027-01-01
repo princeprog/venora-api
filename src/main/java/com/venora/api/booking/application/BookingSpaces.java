@@ -64,6 +64,18 @@ class BookingSpaces {
 		return ctx;
 	}
 
+	/**
+	 * For background work such as waiting-list offers: the space with staff rules, or empty when it is not taking
+	 * bookings from guests now. Never throws for a space that exists.
+	 */
+	java.util.Optional<Ctx> findListed(UUID spaceId) {
+		SpaceView space = spaces.find(spaceId);
+		Ctx ctx = new Ctx(space, branches.get(space.businessId(), space.branchId()), businesses.get(space.businessId()),
+				true);
+		boolean open = ctx.business().active() && ctx.branch().active() && space.bookable() && ctx.publiclyListed();
+		return open ? java.util.Optional.of(ctx) : java.util.Optional.empty();
+	}
+
 	private boolean isStaff(SpaceView space) {
 		// No exceptions here: a failed check inside a transaction would mark it for rollback.
 		return access.find(space.businessId())

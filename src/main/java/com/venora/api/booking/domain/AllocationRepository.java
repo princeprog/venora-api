@@ -41,4 +41,8 @@ public interface AllocationRepository extends JpaRepository<Allocation, UUID> {
 
 	List<Allocation> findByBlockIdAndReleasedAtIsNull(UUID blockId);
 
+	List<Allocation> findByOfferIdAndReleasedAtIsNull(UUID offerId);
+
+	List<Allocation> findByOfferIdInAndReleasedAtIsNull(Collection<UUID> offerIds);
+
 }

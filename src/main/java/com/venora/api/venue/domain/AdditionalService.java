@@ -51,6 +51,10 @@ public class AdditionalService extends BaseEntity {
 	@Column(nullable = false)
 	private boolean active = true;
 
+	/** Written only by {@code StockService}, together with a stock movement. */
+	@Column(insertable = false, updatable = false)
+	private Integer stockOnHand;
+
 	protected AdditionalService() {
 	}
 
@@ -71,6 +75,10 @@ public class AdditionalService extends BaseEntity {
 
 	public void setActive(boolean active) {
 		this.active = active;
+	}
+
+	public Integer getStockOnHand() {
+		return stockOnHand;
 	}
 
 	public UUID getBusinessId() {

@@ -75,6 +75,9 @@ public class Refund extends BaseEntity {
 
 	private String decisionNote;
 
+	@Column(nullable = false, updatable = false)
+	private Instant requestedAt;
+
 	private Instant approvedAt;
 
 	private Instant processedAt;
@@ -82,7 +85,8 @@ public class Refund extends BaseEntity {
 	protected Refund() {
 	}
 
-	public Refund(Payment payment, UUID requestedBy, long amount, String recipientRef, String reason) {
+	public Refund(Payment payment, UUID requestedBy, long amount, String recipientRef, String reason,
+			Instant requestedAt) {
 		this.businessId = payment.getBusinessId();
 		this.branchId = payment.getBranchId();
 		this.paymentId = payment.getId();
@@ -91,6 +95,7 @@ public class Refund extends BaseEntity {
 		this.amount = amount;
 		this.recipientRef = recipientRef;
 		this.reason = reason;
+		this.requestedAt = requestedAt;
 	}
 
 	public void approve(UUID approverMemberId, Instant at, String note) {
@@ -180,6 +185,10 @@ public class Refund extends BaseEntity {
 
 	public String getDecisionNote() {
 		return decisionNote;
+	}
+
+	public Instant getRequestedAt() {
+		return requestedAt;
 	}
 
 	public Instant getApprovedAt() {

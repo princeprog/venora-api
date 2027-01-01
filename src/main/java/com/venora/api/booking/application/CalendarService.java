@@ -31,6 +31,10 @@ import com.venora.api.booking.domain.BlockedScheduleRepository;
 import com.venora.api.booking.domain.QuoteRepository;
 import com.venora.api.booking.domain.Reservation;
 import com.venora.api.booking.domain.ReservationRepository;
+import com.venora.api.booking.domain.WaitlistEntry;
+import com.venora.api.booking.domain.WaitlistEntryRepository;
+import com.venora.api.booking.domain.WaitlistOffer;
+import com.venora.api.booking.domain.WaitlistOfferRepository;
 import com.venora.api.business.application.BranchService;
 import com.venora.api.business.application.BranchService.BranchView;
 import com.venora.api.customer.application.CustomerService;
@@ -68,11 +72,18 @@ public class CalendarService {
 
 	private final BusinessAccess access;
 
+	private final WaitlistOfferRepository offers;
+
+	private final WaitlistEntryRepository entries;
+
 	private final Clock clock;
 
 	CalendarService(ReservationRepository reservations, BlockedScheduleRepository blocks,
 			AllocationRepository allocations, QuoteRepository quotes, SpaceService spaces, ScheduleService schedule,
-			BranchService branches, CustomerService customers, BookingViews views, BusinessAccess access, Clock clock) {
+			BranchService branches, CustomerService customers, BookingViews views, BusinessAccess access,
+			WaitlistOfferRepository offers, WaitlistEntryRepository entries, Clock clock) {
+		this.offers = offers;
+		this.entries = entries;
 		this.reservations = reservations;
 		this.blocks = blocks;
 		this.allocations = allocations;
@@ -117,6 +128,7 @@ public class CalendarService {
 				.stream()
 				.map(Allocation::getResourceId)
 				.collect(Collectors.toSet())));
+		List<LiveOffer> live = liveOffers(businessId, branchSpaces, from, to);
 		List<SpaceColumn> columns = new ArrayList<>();
 		for (SpaceView space : branchSpaces) {
 			List<String[]> open = schedule.openPeriods(space.id(), day)
@@ -133,8 +145,14 @@ public class CalendarService {
 				.map(b -> new CalendarBlock(b.getId(), b.getReason(), local(b.getStartsAt(), zone),
 						local(b.getEndsAt(), zone), b.getStartsAt(), b.getEndsAt()))
 				.toList();
+			List<CalendarOffer> offered = live.stream()
+				.filter(o -> overlaps(o.resources(), sections))
+				.map(o -> new CalendarOffer(o.entry().getId(), o.guestName(), local(o.entry().getStartsAt(), zone),
+						local(o.entry().getEndsAt(), zone), o.entry().getStartsAt(), o.entry().getEndsAt(),
+						o.offer().getExpiresAt()))
+				.toList();
 			columns.add(new SpaceColumn(space.id(), space.name(), space.status(),
-					open.stream().map(p -> new OpenPeriod(p[0], p[1])).toList(), bookings, closed));
+					open.stream().map(p -> new OpenPeriod(p[0], p[1])).toList(), bookings, closed, offered));
 		}
 		return new CalendarDay(branchId, branch.name(), branch.timeZone(), day, columns);
 	}
@@ -187,6 +205,36 @@ public class CalendarService {
 				reviews, holds);
 	}
 
+	/** Waiting-list offers that hold time on these spaces, with the guest each one is waiting for. */
+	private List<LiveOffer> liveOffers(UUID businessId, List<SpaceView> branchSpaces, Instant from, Instant to) {
+		Set<UUID> resources = branchSpaces.stream().flatMap(s -> s.resourceIds().stream()).collect(Collectors.toSet());
+		if (resources.isEmpty()) {
+			return List.of();
+		}
+		List<WaitlistOffer> found = offers.findLiveOn(resources, from, to);
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		Map<UUID, Set<UUID>> held = allocations
+			.findByOfferIdInAndReleasedAtIsNull(found.stream().map(WaitlistOffer::getId).toList())
+			.stream()
+			.collect(Collectors.groupingBy(Allocation::getOfferId,
+					Collectors.mapping(Allocation::getResourceId, Collectors.toSet())));
+		Map<UUID, WaitlistEntry> byId = entries.findAllById(found.stream().map(WaitlistOffer::getEntryId).toList())
+			.stream()
+			.collect(Collectors.toMap(WaitlistEntry::getId, e -> e));
+		Map<UUID, CustomerView> people = customers.byIds(businessId,
+				byId.values().stream().map(WaitlistEntry::getCustomerId).collect(Collectors.toSet()));
+		return found.stream().map(o -> {
+			WaitlistEntry e = byId.get(o.getEntryId());
+			CustomerView guest = people.get(e.getCustomerId());
+			return new LiveOffer(o, e, held.getOrDefault(o.getId(), Set.of()), guest == null ? null : guest.name());
+		}).toList();
+	}
+
+	private record LiveOffer(WaitlistOffer offer, WaitlistEntry entry, Set<UUID> resources, String guestName) {
+	}
+
 	private CalendarBooking booking(Reservation r, ZoneId zone, CustomerView guest) {
 		Balance b = views.balance(r);
 		ZonedDateTime start = r.getStartsAt().atZone(zone);
@@ -213,8 +261,9 @@ public class CalendarService {
 			List<SpaceColumn> spaces) {
 	}
 
+	/** {@code offers} are waiting-list offers holding time until a guest answers. */
 	public record SpaceColumn(UUID spaceId, String name, String status, List<OpenPeriod> open,
-			List<CalendarBooking> bookings, List<CalendarBlock> closures) {
+			List<CalendarBooking> bookings, List<CalendarBlock> closures, List<CalendarOffer> offers) {
 	}
 
 	public record OpenPeriod(String start, String end) {
@@ -227,6 +276,11 @@ public class CalendarService {
 	}
 
 	public record CalendarBlock(UUID id, String reason, String start, String end, Instant startsAt, Instant endsAt) {
+	}
+
+	/** {@code id} is the waiting-list request's id. */
+	public record CalendarOffer(UUID id, String guestName, String start, String end, Instant startsAt,
+			Instant endsAt, Instant expiresAt) {
 	}
 
 	public record DeskItem(CalendarBooking booking, UUID spaceId, String spaceName) {

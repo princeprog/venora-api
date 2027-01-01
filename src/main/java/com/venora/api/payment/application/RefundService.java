@@ -97,7 +97,8 @@ public class RefundService {
 			}
 			String recipient = in.recipientRef() == null || in.recipientRef().isBlank() ? recipient(payment)
 					: in.recipientRef().strip();
-			Refund refund = refunds.save(new Refund(payment, ctx.userId(), in.amount(), recipient, in.reason().strip()));
+			Refund refund = refunds.save(new Refund(payment, ctx.userId(), in.amount(), recipient, in.reason().strip(),
+					clock.instant()));
 			activity.record(ref.businessId(), "refund.requested", "refund", refund.getId(), null,
 					Map.of("amount", in.amount(), "paymentId", payment.getId().toString()), in.reason().strip());
 			lifecycle.balanceChanged(reservationId, "refund.requested", Map.of("amount", in.amount()));
@@ -200,7 +201,8 @@ public class RefundService {
 	void owe(Payment payment, long amount, String reason) {
 		long take = Math.min(amount, refundable(payment));
 		if (take > 0) {
-			refunds.save(new Refund(payment, CurrentUser.findId().orElse(null), take, recipient(payment), reason));
+			refunds.save(new Refund(payment, CurrentUser.findId().orElse(null), take, recipient(payment), reason,
+					clock.instant()));
 		}
 	}
 
@@ -215,7 +217,7 @@ public class RefundService {
 			}
 			long take = Math.min(remaining, refundable(p));
 			if (take > 0) {
-				refunds.save(new Refund(p, actorId, take, recipient(p), reason));
+				refunds.save(new Refund(p, actorId, take, recipient(p), reason, clock.instant()));
 				remaining -= take;
 			}
 		}
@@ -251,7 +253,7 @@ public class RefundService {
 	static RefundView view(Refund r) {
 		return new RefundView(r.getId(), r.getReservationId(), r.getPaymentId(), r.getBranchId(), r.getAmount(),
 				r.getRecipientRef(), r.getReason(), r.getState().value(), r.getReference(), r.getDecisionNote(),
-				r.getCreatedAt(), r.getApprovedAt(), r.getProcessedAt());
+				r.getRequestedAt(), r.getApprovedAt(), r.getProcessedAt());
 	}
 
 	public record RefundInput(UUID paymentId, long amount, String recipientRef, String reason) {

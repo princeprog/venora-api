@@ -13,10 +13,11 @@ final class Templates {
 
 	/** Sent to the guest's saved email, or phone when there is no email. */
 	static final Set<String> GUEST = Set.of("booking.held", "booking.confirmed", "booking.expired", "booking.canceled",
-			"booking.moved", "payment.approved", "payment.rejected", "refund.completed");
+			"booking.moved", "payment.approved", "payment.rejected", "refund.completed", "waitlist.joined",
+			"waitlist.offered", "booking.reminder", "booking.change_declined");
 
 	/** Sent to managers of the branch. */
-	static final Set<String> MANAGERS = Set.of("review.overdue", "shift.difference");
+	static final Set<String> MANAGERS = Set.of("review.overdue", "shift.difference", "booking.change_requested");
 
 	/** Venora's own billing messages, sent to the business's owners. */
 	static final Set<String> OWNERS = Set.of("billing.invoice_issued", "billing.payment_approved",
@@ -76,6 +77,30 @@ final class Templates {
 					hello + "We sent you " + v.money("amount") + "."
 							+ (v.s("refundReference").isEmpty() ? "" : " Reference: " + v.s("refundReference") + ".")
 							+ sign);
+			case "waitlist.joined" -> new Rendered("You're on the waiting list at " + v.s("businessName"),
+					hello + "You're on the waiting list for " + v.when() + ", " + v.s("spaceName") + ", "
+							+ v.s("branchName") + ".\nIf the time opens up, we'll offer it to you for up to 10 minutes."
+							+ " See your place or leave the list here:\n" + v.s("link") + sign);
+			case "waitlist.offered" -> new Rendered("The time you waited for is free: " + v.s("spaceName"),
+					hello + "The time you waited for opened up: " + v.when() + ", " + v.s("spaceName") + ", "
+							+ v.s("branchName") + ".\nIt's yours until " + v.time("expiresAt")
+							+ ". Accept it and pay the deposit here:\n" + v.s("link")
+							+ "\nIf you don't answer by then, it goes to the next person waiting." + sign);
+			case "booking.reminder" -> new Rendered("Tomorrow: " + v.s("spaceName") + " at " + v.s("businessName"),
+					hello + "A reminder of your booking: " + v.when() + ", " + v.s("spaceName") + ", "
+							+ v.s("branchName") + ", " + v.s("branchAddress") + "."
+							+ (v.num("balance") > 0 ? "\nBalance to pay at the venue: " + v.money("balance") + "." : "")
+							+ "\nAt the desk, show the QR code on your booking page or give reference " + ref + "."
+							+ sign);
+			case "booking.change_declined" -> new Rendered("Your change to booking " + ref + " was declined",
+					hello + "We could not move your booking: " + v.s("reason")
+							+ "\nYour booking stays as it was: " + v.when() + ", " + v.s("spaceName") + "." + sign);
+			case "booking.change_requested" -> new Rendered("Change requested: " + ref,
+					"The guest of " + ref + " (" + v.when() + ", " + v.s("spaceName") + ") asked to move it to "
+							+ v.s("requestedSpaceName") + ", " + new V(Map.of("startsAt", v.s("requestedStartsAt"),
+									"endsAt", v.s("requestedEndsAt"), "timeZone", v.s("timeZone"))).when()
+							+ (v.num("difference") != 0 ? ". Price difference: " + v.money("difference") : "")
+							+ ".\nApprove or decline it under Reservations.");
 			case "review.overdue" -> new Rendered("Payment proof waiting: " + ref,
 					"A guest's payment proof for " + ref + " (" + v.when() + ", " + v.s("spaceName") + ", "
 							+ v.s("branchName") + ") has waited more than 15 minutes for review.\n"

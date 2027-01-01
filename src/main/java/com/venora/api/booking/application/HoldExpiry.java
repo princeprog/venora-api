@@ -19,6 +19,7 @@ import com.venora.api.booking.domain.Reservation;
 import com.venora.api.booking.domain.ReservationEvent;
 import com.venora.api.booking.domain.ReservationEventRepository;
 import com.venora.api.booking.domain.ReservationRepository;
+import com.venora.api.venue.application.StockService;
 
 /**
  * Time-driven booking changes: unpaid holds and lapsed correction windows expire, overdue proof reviews are raised to
@@ -39,11 +40,14 @@ public class HoldExpiry {
 
 	private final ApplicationEventPublisher publisher;
 
+	private final StockService stock;
+
 	private final Clock clock;
 
 	HoldExpiry(ReservationRepository reservations, AllocationRepository allocations, ReservationEventRepository events,
 			BookingNotices notices, ObjectProvider<ReservationBalances> balances, ApplicationEventPublisher publisher,
-			Clock clock) {
+			StockService stock, Clock clock) {
+		this.stock = stock;
 		this.reservations = reservations;
 		this.allocations = allocations;
 		this.events = events;
@@ -112,6 +116,7 @@ public class HoldExpiry {
 		String before = r.getState().value();
 		r.expire();
 		allocations.findByReservationIdAndReleasedAtIsNull(r.getId()).forEach(a -> a.release(now));
+		stock.giveBack(r.getBusinessId(), r.getId());
 		events.save(new ReservationEvent(r, before, null, "system", reason, now));
 		publisher.publishEvent(new BookingEvents.Expired(r.getBusinessId(), r.getId()));
 		notices.announce(r, "booking.expired", Map.of("reason", reason));

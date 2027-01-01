@@ -108,13 +108,48 @@ public class AvailabilityService {
 
 	/** Whether a booked interval still falls inside opening hours (they may have changed since the quote). */
 	void requireOpen(Ctx ctx, Instant startsAt, Instant endsAt) {
+		if (!isOpen(ctx, startsAt, endsAt)) {
+			throw ApiException.conflict("outside_hours", "The venue is no longer open at that time. Choose another time.");
+		}
+	}
+
+	boolean isOpen(Ctx ctx, Instant startsAt, Instant endsAt) {
 		ZonedDateTime start = startsAt.atZone(ctx.zone());
 		LocalDate date = start.toLocalDate();
 		int from = Minutes.of(start.toLocalTime());
 		int to = from + (int) ChronoUnit.MINUTES.between(startsAt, endsAt);
-		if (schedule.openPeriods(ctx.space().id(), date).stream().noneMatch(p -> p.contains(from, to))) {
-			throw ApiException.conflict("outside_hours", "The venue is no longer open at that time. Choose another time.");
+		return schedule.openPeriods(ctx.space().id(), date).stream().anyMatch(p -> p.contains(from, to));
+	}
+
+	/**
+	 * The same checks as {@link #window} and {@link #isFree}, answered with a reason instead of an exception, for
+	 * previews that look at many dates inside one transaction. Reasons: {@code not_bookable}, {@code duration},
+	 * {@code closed}, {@code too_soon}, {@code taken}.
+	 */
+	Check check(Ctx ctx, LocalDate date, LocalTime start, int durationMin) {
+		PolicyView p = policies.effective(ctx.space().id(), date).orElse(null);
+		if (p == null || ctx.space().resourceIds().isEmpty()) {
+			return new Check("not_bookable", null, p);
 		}
+		if (durationMin < p.minDurationMin() || durationMin > p.maxDurationMin() || durationMin % p.intervalMin() != 0) {
+			return new Check("duration", null, p);
+		}
+		int from = Minutes.of(start);
+		int to = from + durationMin;
+		boolean fits = schedule.openPeriods(ctx.space().id(), date)
+			.stream()
+			.anyMatch(period -> period.contains(from, to) && (from - period.start()) % p.intervalMin() == 0);
+		if (!fits) {
+			return new Check("closed", null, p);
+		}
+		ZonedDateTime day = date.atStartOfDay(ctx.zone());
+		Instant startsAt = day.plusMinutes(from).toInstant();
+		Instant endsAt = day.plusMinutes(to).toInstant();
+		Window w = new Window(date, from, to, startsAt, endsAt, endsAt.plus(p.bufferMin(), ChronoUnit.MINUTES));
+		if (startsAt.isBefore(earliest(ctx, p))) {
+			return new Check("too_soon", w, p);
+		}
+		return new Check(isFree(ctx.space().resourceIds(), startsAt, w.blockedUntil()) ? null : "taken", w, p);
 	}
 
 	List<Slot> free(Ctx ctx, PolicyView p, LocalDate date, int durationMin) {
@@ -206,6 +241,15 @@ public class AvailabilityService {
 	}
 
 	record Window(LocalDate date, int fromMinute, int toMinute, Instant startsAt, Instant endsAt, Instant blockedUntil) {
+	}
+
+	/** {@code problem} is null when the time can be booked; {@code window} is null when it does not fit the day. */
+	record Check(String problem, Window window, PolicyView policy) {
+
+		boolean ok() {
+			return problem == null;
+		}
+
 	}
 
 	public record Slot(String start, String end, Instant startsAt, Instant endsAt) {

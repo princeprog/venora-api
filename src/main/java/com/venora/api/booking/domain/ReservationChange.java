@@ -55,7 +55,42 @@ public class ReservationChange extends BaseEntity {
 
 	private Instant decidedAt;
 
+	private String decisionNote;
+
 	protected ReservationChange() {
+	}
+
+	/** A guest's request to move a confirmed booking, priced by a quote the guest agreed to. Staff decide it. */
+	public static ReservationChange proposal(UUID businessId, UUID reservationId, UUID proposedQuoteId,
+			Map<String, Object> before, Map<String, Object> after, long difference, String reason, Instant consentAt) {
+		ReservationChange c = new ReservationChange(businessId, reservationId, proposedQuoteId, null, null, "move",
+				before, after, difference, reason, consentAt, null);
+		c.state = "proposed";
+		return c;
+	}
+
+	/** The requested move was made. */
+	public void apply(UUID reviewerMemberId, Instant at) {
+		requireProposed();
+		state = "applied";
+		reviewedBy = reviewerMemberId;
+		decidedAt = at;
+	}
+
+	/** Declined by staff, or replaced by a newer request from the guest. */
+	public void reject(UUID reviewerMemberId, String note, Instant at) {
+		requireProposed();
+		state = "rejected";
+		reviewedBy = reviewerMemberId;
+		decisionNote = note;
+		decidedAt = at;
+	}
+
+	private void requireProposed() {
+		if (!"proposed".equals(state)) {
+			throw com.venora.api.shared.error.ApiException.conflict("change_closed",
+					"This change request was already " + state + ".");
+		}
 	}
 
 	public ReservationChange(UUID businessId, UUID reservationId, UUID proposedQuoteId, UUID requestedBy,
@@ -106,6 +141,26 @@ public class ReservationChange extends BaseEntity {
 
 	public Instant getDecidedAt() {
 		return decidedAt;
+	}
+
+	public UUID getBusinessId() {
+		return businessId;
+	}
+
+	public UUID getProposedQuoteId() {
+		return proposedQuoteId;
+	}
+
+	public UUID getReviewedBy() {
+		return reviewedBy;
+	}
+
+	public Instant getConsentAt() {
+		return consentAt;
+	}
+
+	public String getDecisionNote() {
+		return decisionNote;
 	}
 
 }

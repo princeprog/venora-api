@@ -128,8 +128,11 @@ class PublicBookingController {
 		return queries.byLink(token);
 	}
 
-	/** Sends a code to the contact saved on the booking; verify it with {@code /contact-checks/{id}/verify}. */
-	@PostMapping("/booking-links/{token}/cancel-code")
+	/**
+	 * Sends a code to the contact saved on the booking; verify it with {@code /contact-checks/{id}/verify}. The
+	 * verified check allows one cancellation or one change request.
+	 */
+	@PostMapping({ "/booking-links/{token}/cancel-code", "/booking-links/{token}/change-code" })
 	@ResponseStatus(HttpStatus.CREATED)
 	CheckStarted cancelCode(@PathVariable String token) {
 		return changes.startCancel(token);
@@ -137,7 +140,8 @@ class PublicBookingController {
 
 	@PostMapping("/booking-links/{token}/cancel")
 	CancelByGuest cancel(@PathVariable String token, @Valid @RequestBody GuestCancelRequest request) {
-		return changes.cancel(token, request.contactCheckId(), request.reason());
+		return changes.cancel(token, request.contactCheckId(), request.reason(),
+				Boolean.TRUE.equals(request.andLaterDates()));
 	}
 
 	/** Always answers the same way; a code is sent only when the reference and contact match. */
@@ -152,7 +156,8 @@ class PublicBookingController {
 		return changes.completeRecovery(checkId, request.reference());
 	}
 
-	record GuestCancelRequest(@NotNull UUID contactCheckId, @Size(max = 500) String reason) {
+	/** {@code andLaterDates} also cancels the later dates of a repeat booking that have not started. */
+	record GuestCancelRequest(@NotNull UUID contactCheckId, @Size(max = 500) String reason, Boolean andLaterDates) {
 	}
 
 	record RecoverRequest(@NotBlank @Size(max = 80) String slug, @NotBlank @Size(max = 20) String reference,

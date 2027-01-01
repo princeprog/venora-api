@@ -133,7 +133,12 @@ public class Fixtures {
 	 * PHP 600 on Friday 17:00 to 22:00, 30-minute steps, 1 to 4 hours, 15-minute holds and a 50% deposit.
 	 */
 	public ReadyVenue readyVenue(String slug) {
-		Venue venue = venue(slug);
+		return readyVenue(slug, "professional");
+	}
+
+	/** Like {@link #readyVenue(String)}, on another plan. */
+	public ReadyVenue readyVenue(String slug, String planCode) {
+		Venue venue = venue(slug, planCode);
 		Cookie owner = venue.owner().session();
 		String base = "/api/v1/businesses/" + venue.id();
 		ok(api.patch(base, Map.of("name", "Venue " + slug, "type", "basketball", "contact",

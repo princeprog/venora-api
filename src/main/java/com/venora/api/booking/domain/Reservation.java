@@ -107,6 +107,10 @@ public class Reservation extends BaseEntity {
 
 	private Instant reviewEscalatedAt;
 
+	private UUID seriesId;
+
+	private Instant remindedAt;
+
 	@Version
 	private long version;
 
@@ -207,6 +211,21 @@ public class Reservation extends BaseEntity {
 		this.endsAt = endsAt;
 	}
 
+	/** The day-before reminder was written to the outbox. */
+	public void markReminded(Instant at) {
+		if (remindedAt == null) {
+			remindedAt = at;
+		}
+	}
+
+	/** One date of a repeat booking. Set once, in the transaction that books the series. */
+	public void joinSeries(UUID seriesId) {
+		if (this.seriesId != null) {
+			throw new IllegalStateException("Already part of a series");
+		}
+		this.seriesId = seriesId;
+	}
+
 	public void note(String staffNote) {
 		this.staffNote = staffNote;
 	}
@@ -296,6 +315,10 @@ public class Reservation extends BaseEntity {
 
 	public Instant getReviewEscalatedAt() {
 		return reviewEscalatedAt;
+	}
+
+	public UUID getSeriesId() {
+		return seriesId;
 	}
 
 	public String getStaffNote() {

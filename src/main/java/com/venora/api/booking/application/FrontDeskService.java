@@ -51,6 +51,7 @@ import com.venora.api.shared.persistence.AdvisoryLocks;
 import com.venora.api.venue.application.PolicyService.PolicyView;
 import com.venora.api.venue.application.PricingService;
 import com.venora.api.venue.application.SpaceService;
+import com.venora.api.venue.application.StockService;
 
 /**
  * Front desk actions on one booking: check-in, completion, no-show, cancellation, moves, extensions and manager
@@ -102,6 +103,8 @@ public class FrontDeskService {
 
 	private final ApplicationEventPublisher publisher;
 
+	private final StockService stock;
+
 	private final TransactionTemplate tx;
 
 	private final Clock clock;
@@ -111,8 +114,9 @@ public class FrontDeskService {
 			CheckInRepository checkIns, QuoteRepository quotes, BookingSpaces spaces, SpaceService spaceService,
 			AvailabilityService availability, PricingService pricing, HoldExpiry expiry, AdvisoryLocks locks,
 			BusinessAccess access, BookingNotices notices, BookingViews views, ReservationQueries queries,
-			ActivityRecorder activity, ApplicationEventPublisher publisher, PlatformTransactionManager transactions,
-			Clock clock) {
+			ActivityRecorder activity, ApplicationEventPublisher publisher, StockService stock,
+			PlatformTransactionManager transactions, Clock clock) {
+		this.stock = stock;
 		this.reservations = reservations;
 		this.allocations = allocations;
 		this.events = events;
@@ -139,6 +143,22 @@ public class FrontDeskService {
 	/** Records one arrival. Opens 60 minutes before the start; a repeat returns the first check-in. */
 	@Transactional
 	public CheckInResult checkIn(UUID reservationId, String reference) {
+		return checkIn(reservationId, reference, "desk");
+	}
+
+	/**
+	 * Checks in from the QR code on the guest's booking page ({@code VENORA:<reference>}). The code only finds the
+	 * booking; the same branch, state and time rules apply as at the desk.
+	 */
+	@Transactional
+	public CheckInResult scan(UUID businessId, String code) {
+		String reference = CheckInCodes.reference(code);
+		Reservation r = reservations.findByBusinessIdAndReference(businessId, reference)
+			.orElseThrow(() -> ApiException.notFound("Booking"));
+		return checkIn(r.getId(), reference, "qr");
+	}
+
+	private CheckInResult checkIn(UUID reservationId, String reference, String method) {
 		Reservation r = lock(reservationId);
 		AccessContext ctx = access.require(r.getBusinessId(), Permissions.BOOKINGS_MANAGE, r.getBranchId());
 		if (reference != null && !reference.isBlank() && !reference.strip().equalsIgnoreCase(r.getReference())) {
@@ -160,8 +180,9 @@ public class FrontDeskService {
 		}
 		String before = r.getState().value();
 		r.checkIn();
-		CheckIn checkIn = checkIns.save(new CheckIn(r.getBusinessId(), r.getId(), ctx.memberId(), now, "desk"));
-		events.save(new ReservationEvent(r, before, ctx.userId(), "staff", "Checked in at the desk", now));
+		CheckIn checkIn = checkIns.save(new CheckIn(r.getBusinessId(), r.getId(), ctx.memberId(), now, method));
+		events.save(new ReservationEvent(r, before, ctx.userId(), "staff",
+				"qr".equals(method) ? "Checked in by QR code" : "Checked in at the desk", now));
 		notices.announce(r, "booking.checked_in", Map.of());
 		return new CheckInResult(queries.view(r), checkIn.getInAt(), false);
 	}
@@ -236,6 +257,7 @@ public class FrontDeskService {
 		String before = r.getState().value();
 		r.cancel();
 		allocations.findByReservationIdAndReleasedAtIsNull(r.getId()).forEach(a -> a.release(now));
+		stock.giveBack(r.getBusinessId(), r.getId());
 		long charges = r.getTotal() + b.adjustments();
 		Map<String, Object> after = new LinkedHashMap<>();
 		after.put("state", "canceled");
@@ -270,7 +292,20 @@ public class FrontDeskService {
 		});
 	}
 
-	private ReservationView doMove(UUID reservationId, MoveInput in) {
+	/** The move itself, inside the caller's transaction; series moves run several in one. */
+	ReservationView doMove(UUID reservationId, MoveInput in) {
+		return move(reservationId, in, null);
+	}
+
+	/**
+	 * Makes the move a guest asked for, at the price of the quote they agreed to. If the booking changed since, so
+	 * that the difference is no longer what they accepted, 409 {@code price_changed}.
+	 */
+	ReservationView applyProposal(ReservationChange proposal, MoveInput in) {
+		return move(proposal.getReservationId(), in, proposal);
+	}
+
+	private ReservationView move(UUID reservationId, MoveInput in, ReservationChange proposal) {
 		Reservation r = lock(reservationId);
 		AccessContext ctx = access.require(r.getBusinessId(), Permissions.BOOKINGS_MANAGE, r.getBranchId());
 		Quote quote = quotes.findById(r.getQuoteId()).orElseThrow();
@@ -304,13 +339,23 @@ public class FrontDeskService {
 		if (!availability.isFreeExcept(resources, w.startsAt(), w.blockedUntil(), r.getId())) {
 			throw availability.slotTaken(target, in.date(), w.fromMinute(), durationMin);
 		}
-		long difference = pricing.price(spaceId, target.zone(), w.startsAt(), w.endsAt()).total() - rental(r);
-		requireConsent(difference, in.consent());
+		long difference;
+		if (proposal == null) {
+			difference = pricing.price(spaceId, target.zone(), w.startsAt(), w.endsAt()).total() - rental(r);
+			requireConsent(difference, in.consent());
+		}
+		else {
+			difference = quotes.findById(proposal.getProposedQuoteId()).orElseThrow().getTotal() - rental(r);
+			if (difference != proposal.getDifference()) {
+				throw ApiException.conflict("price_changed",
+						"The booking changed after the guest asked. Decline this request so the guest can ask again.");
+			}
+		}
 		Map<String, Object> before = snapshot(r);
 		Instant now = clock.instant();
 		swap(r, current, resources, w.startsAt(), w.blockedUntil(), now);
 		r.moveTo(spaceId, w.startsAt(), w.endsAt());
-		record(r, ctx, "move", before, difference, in.reason(), "reprice", now);
+		record(r, ctx, "move", before, difference, in.reason(), "reprice", now, proposal);
 		notices.announce(r, "booking.moved", Map.of("previousStartsAt", before.get("startsAt").toString(),
 				"difference", difference));
 		return queries.view(r);
@@ -402,9 +447,17 @@ public class FrontDeskService {
 		events.findByReservationIdOrderByEventTime(r.getId())
 			.forEach(e -> entries.add(new HistoryEntry(e.getEventTime(), "state", e.getOldState(), e.getNewState(),
 					e.getSource(), e.getActorId(), e.getReason(), 0)));
-		changes.findByReservationIdOrderByCreatedAt(r.getId())
-			.forEach(c -> entries.add(new HistoryEntry(c.getDecidedAt(), c.getKind(), null, null, "staff", null,
-					c.getReason(), c.getDifference())));
+		changes.findByReservationIdOrderByCreatedAt(r.getId()).forEach(c -> {
+			boolean applied = "applied".equals(c.getState());
+			boolean requested = c.getProposedQuoteId() != null;
+			entries.add(new HistoryEntry(requested ? c.getConsentAt() : c.getDecidedAt(),
+					requested ? "move_requested" : c.getKind(), null, null,
+					requested ? "guest" : "staff", null, c.getReason(), c.getDifference()));
+			if (requested && c.getDecidedAt() != null) {
+				entries.add(new HistoryEntry(c.getDecidedAt(), applied ? "move" : "move_declined", null, null, "staff",
+						null, applied ? "Guest's request approved" : c.getDecisionNote(), applied ? c.getDifference() : 0));
+			}
+		});
 		entries.sort(java.util.Comparator.comparing(HistoryEntry::at));
 		return entries;
 	}
@@ -422,10 +475,21 @@ public class FrontDeskService {
 
 	private void record(Reservation r, AccessContext ctx, String kind, Map<String, Object> before, long difference,
 			String reason, String adjustmentKind, Instant now) {
+		record(r, ctx, kind, before, difference, reason, adjustmentKind, now, null);
+	}
+
+	private void record(Reservation r, AccessContext ctx, String kind, Map<String, Object> before, long difference,
+			String reason, String adjustmentKind, Instant now, ReservationChange proposal) {
 		String text = reason == null || reason.isBlank() ? null : reason.strip();
-		ReservationChange change = changes.save(new ReservationChange(r.getBusinessId(), r.getId(), null,
-				ctx.userId(), ctx.memberId(), kind, before, snapshot(r), difference, text, difference != 0 ? now : null,
-				now));
+		ReservationChange change;
+		if (proposal != null) {
+			proposal.apply(ctx.memberId(), now);
+			change = proposal;
+		}
+		else {
+			change = changes.save(new ReservationChange(r.getBusinessId(), r.getId(), null, ctx.userId(),
+					ctx.memberId(), kind, before, snapshot(r), difference, text, difference != 0 ? now : null, now));
+		}
 		if (difference != 0) {
 			publisher.publishEvent(new BookingEvents.Adjusted(r.getBusinessId(), r.getId(), change.getId(),
 					adjustmentKind, difference, (kind.equals("move") ? "Moved" : "Extended")
@@ -438,7 +502,7 @@ public class FrontDeskService {
 	}
 
 	/** Rental charges now: the quoted rental lines plus earlier moves and extensions. */
-	private long rental(Reservation r) {
+	long rental(Reservation r) {
 		long quoted = items.findByReservationIdOrderByCreatedAt(r.getId())
 			.stream()
 			.filter(i -> i.getKind() == ReservationItem.Kind.RENTAL)
@@ -468,7 +532,7 @@ public class FrontDeskService {
 		}
 	}
 
-	private static Map<String, Object> snapshot(Reservation r) {
+	static Map<String, Object> snapshot(Reservation r) {
 		Map<String, Object> s = new LinkedHashMap<>();
 		s.put("spaceId", r.getSpaceId().toString());
 		s.put("startsAt", r.getStartsAt().toString());

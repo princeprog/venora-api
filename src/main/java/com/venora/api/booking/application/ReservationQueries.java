@@ -23,6 +23,7 @@ import com.venora.api.booking.domain.BookingLinkRepository;
 import com.venora.api.booking.domain.Quote;
 import com.venora.api.booking.domain.QuoteRepository;
 import com.venora.api.booking.domain.Reservation;
+import com.venora.api.booking.domain.ReservationChangeRepository;
 import com.venora.api.booking.domain.ReservationRepository;
 import com.venora.api.business.application.BranchService;
 import com.venora.api.business.application.BranchService.BranchView;
@@ -59,11 +60,14 @@ public class ReservationQueries {
 
 	private final BusinessAccess access;
 
+	private final ReservationChangeRepository changes;
+
 	private final Clock clock;
 
 	ReservationQueries(ReservationRepository reservations, BookingLinkRepository links, QuoteRepository quotes,
 			BookingViews views, CustomerService customers, SpaceService spaces, BranchService branches,
-			BusinessService businesses, BusinessAccess access, Clock clock) {
+			BusinessService businesses, BusinessAccess access, ReservationChangeRepository changes, Clock clock) {
+		this.changes = changes;
 		this.reservations = reservations;
 		this.links = links;
 		this.quotes = quotes;
@@ -146,7 +150,37 @@ public class ReservationQueries {
 				views.items(r), r.getTotal(), r.getDeposit(), b.paid(), dueNow, b.balance(), r.getHoldUntil(),
 				r.getReviewDue(), business.paymentInstructions(), quote.termInt("cancelMin"), text,
 				held ? "pay_deposit" : Set.of(Reservation.State.UNDER_REVIEW).contains(r.getState()) ? "wait_for_review"
-						: "none");
+						: "none",
+				r.getSeriesId() != null, laterInSeries(r).size(), CheckInCodes.of(r), pendingChange(r, branch.zone()));
+	}
+
+	/** The guest's open request to move this booking, if any. */
+	private BookingViews.PendingChange pendingChange(Reservation r, java.time.ZoneId zone) {
+		return changes.findFirstByReservationIdAndState(r.getId(), "proposed").map(c -> {
+			Quote q = quotes.findById(c.getProposedQuoteId()).orElseThrow();
+			var start = q.getStartsAt().atZone(zone);
+			return new BookingViews.PendingChange(spaces.find(q.getSpaceId()).name(), start.toLocalDate(),
+					start.toLocalTime(), QuoteService.endTime(start, q.getEndsAt().atZone(zone)), c.getDifference(),
+					c.getConsentAt());
+		}).orElse(null);
+	}
+
+	/**
+	 * Later bookings of the same repeat booking and guest that a "this and future" change would touch: still held,
+	 * under review or confirmed, and not started.
+	 */
+	List<Reservation> laterInSeries(Reservation r) {
+		if (r.getSeriesId() == null) {
+			return List.of();
+		}
+		Instant now = clock.instant();
+		Set<Reservation.State> changeable = Set.of(Reservation.State.HELD, Reservation.State.UNDER_REVIEW,
+				Reservation.State.CONFIRMED);
+		return reservations.findBySeriesIdOrderByStartsAt(r.getSeriesId())
+			.stream()
+			.filter(o -> o.getStartsAt().isAfter(r.getStartsAt()) && o.getStartsAt().isAfter(now))
+			.filter(o -> changeable.contains(o.getState()) && o.getCustomerId().equals(r.getCustomerId()))
+			.toList();
 	}
 
 }
